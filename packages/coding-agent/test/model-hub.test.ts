@@ -5,8 +5,9 @@ import type { Model } from "@oh-my-pi/pi-ai";
 import { buildModel } from "@oh-my-pi/pi-catalog/build";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import type { ModelKind } from "@oh-my-pi/pi-catalog/types";
+import { deleteModelPreset, saveModelPreset } from "@oh-my-pi/pi-coding-agent/config/model-presets";
 import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
-import { cfgCycleOrder, cfgModelPresets } from "@oh-my-pi/pi-coding-agent/config/model-settings";
+import { cfgCycleOrder, cfgModelPresets, type ModelPresetV1 } from "@oh-my-pi/pi-coding-agent/config/model-settings";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import type { ModelHubCallbacks } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/model-hub";
 import { SelectorController } from "@oh-my-pi/pi-coding-agent/modes/controllers/selector-controller";
@@ -31,7 +32,7 @@ import { ModelHub } from "../src/ui/overlays/pickers/model-hub";
 import { ModelHubState, resetProviderAutoRefreshGuard } from "../src/ui/overlays/pickers/model-hub-state";
 import { prewarmModelPicker } from "../src/ui/overlays/pickers/model-picker";
 import { fuzzyRank } from "../src/utils/fuzzy";
-import { type LayerTerminal, mountLayer } from "./helpers/layer-terminal";
+import { firstOfKind, type LayerTerminal, mountLayer } from "./helpers/layer-terminal";
 
 const DOWN = "\x1b[B";
 const UP = "\x1b[A";
@@ -171,12 +172,24 @@ function createHub(models: Model[] | (() => Model[]), options: HubOptions = {}) 
 		else chains[role] = chain;
 		cfgRetryFallbackChains.override(settings, chains);
 	});
+	// Mirror the controller: presets persist through the host helpers so the hub's re-read lists them.
+	const onSavePreset = vi.fn((name: string) => {
+		saveModelPreset(settings, name);
+	});
+	const onDeletePreset = vi.fn((name: string) => {
+		deleteModelPreset(settings, name);
+	});
+	const onApplyPreset = vi.fn<NonNullable<ModelHubCallbacks["onApplyPreset"]>>(() => ({ applied: true }));
+	// An explicit `undefined` in `callbacks` removes the default (a host without that capability).
 	const callbacks: ModelHubCallbacks = {
 		onAssign,
 		onUnassign,
 		onLoginRequest,
 		onCancel,
 		onFallbackChainChange,
+		onSavePreset,
+		onDeletePreset,
+		onApplyPreset,
 		...options.callbacks,
 	};
 	const hub = mountLayer(
@@ -191,7 +204,17 @@ function createHub(models: Model[] | (() => Model[]), options: HubOptions = {}) 
 		{ columns: 120, rows },
 	);
 	openHubs.push(hub);
-	return { hub, onAssign, onUnassign, onLoginRequest, onCancel, onFallbackChainChange };
+	return {
+		hub,
+		onAssign,
+		onUnassign,
+		onLoginRequest,
+		onCancel,
+		onFallbackChainChange,
+		onSavePreset,
+		onDeletePreset,
+		onApplyPreset,
+	};
 }
 
 function assignment(onAssign: AssignMock, index = 0) {
@@ -655,11 +678,11 @@ describe("ModelHub", () => {
 			press(hub, ..."work-setup", ENTER);
 			expect(onSavePreset.mock.calls).toEqual([["work-setup"]]);
 
-			press(hub, "s", ..."1bad", ENTER); // invalid name keeps the prompt open
+			press(hub, "s", ..."1bad", ENTER); // invalid name keeps the prompt open and names the rule
 			expect(onSavePreset).toHaveBeenCalledTimes(1);
-			expect(footer(hub)).toContain("Preset name:");
+			expectText(footer(hub), ["Preset name:", "Name must start with a letter"]);
 
-			const { hub: bareHub } = createHub([MODEL_A], { scoped: true });
+			const { hub: bareHub } = createHub([MODEL_A], { scoped: true, callbacks: { onSavePreset: undefined } });
 			press(bareHub, UP, ENTER);
 			expect(footer(bareHub)).not.toContain("save preset");
 			press(bareHub, "s");
@@ -668,18 +691,24 @@ describe("ModelHub", () => {
 
 		test("ctrl+←/→ and p/P switch between saved model presets from the Roles view", () => {
 			const settings = Settings.isolated({ modelRoles: { default: "test/model-a" } });
-			const presets: Record<string, string> = { alpha: "test/model-a", beta: "test/model-b", gamma: "test/model-c" };
-			for (const name in presets) {
-				cfgModelPresets.setEntry(settings, name, { modelRoles: { default: presets[name] } });
-			}
+			// Capture each preset from a live routing so "alpha" matches the opening setup exactly.
+			saveModelPreset(settings, "alpha");
+			settings.setModelRole("default", "test/model-b");
+			saveModelPreset(settings, "beta");
+			settings.setModelRole("default", "test/model-c");
+			saveModelPreset(settings, "gamma");
+			settings.setModelRole("default", "test/model-a");
+			const roles: Record<string, string> = { alpha: "test/model-a", gamma: "test/model-c" };
 			// Mirror the controller: applying a preset writes its roles; "beta" is refused and writes nothing.
-			const onSwitchPreset = vi.fn((name: string) => {
-				if (name !== "beta") settings.setModelRole("default", presets[name]);
+			const onApplyPreset = vi.fn<NonNullable<ModelHubCallbacks["onApplyPreset"]>>(name => {
+				if (name === "beta") return { applied: false, error: "refused" };
+				settings.setModelRole("default", roles[name]);
+				return { applied: true };
 			});
 			const { hub } = createHub([MODEL_A, MODEL_B, MODEL_C], {
 				scoped: true,
 				settings,
-				callbacks: { onSwitchPreset },
+				callbacks: { onApplyPreset },
 			});
 			press(hub, UP);
 			expect(screen(hub)).toContain("Preset: alpha");
@@ -695,13 +724,13 @@ describe("ModelHub", () => {
 			];
 			for (const [keys, requested, shown] of steps) {
 				press(hub, ...keys);
-				expect(onSwitchPreset).toHaveBeenLastCalledWith(requested);
+				expect(onApplyPreset.mock.lastCall?.[0]).toBe(requested);
 				expect(screen(hub)).toContain(`Preset: ${shown}`);
 			}
 			expect(settings.getModelRole("default")).toBe("test/model-c");
 			// Outside the Roles view the keys never switch presets.
 			press(hub, LEFT, DOWN, CTRL_RIGHT);
-			expect(onSwitchPreset).toHaveBeenCalledTimes(6);
+			expect(onApplyPreset).toHaveBeenCalledTimes(6);
 		});
 	});
 
@@ -1181,6 +1210,149 @@ describe("ModelHub", () => {
 			expect(refreshProvider).toHaveBeenLastCalledWith("prov-a", "online", CREDENTIALS);
 			await Bun.sleep(0);
 			expect(screen(hub)).not.toContain("refreshing model list");
+		});
+	});
+
+	describe("presets view", () => {
+		const rawPreset: ModelPresetV1 = {
+			version: 1,
+			roles: { default: "test/worker-model" },
+			fallbackChains: {},
+			cycleOrder: [],
+			defaultThinkingLevel: ThinkingLevel.Medium,
+		};
+
+		/** Settings whose GLOBAL layer defines `presets` — the layer the hub's delete targets. */
+		function withGlobalPresets(presets: Record<string, ModelPresetV1>): Settings {
+			const settings = Settings.isolated({});
+			for (const [name, entry] of Object.entries(presets)) cfgModelPresets.setEntry(settings, name, entry);
+			return settings;
+		}
+
+		/** Hop All models → Roles → Presets and dive into the rows. */
+		function openPresets(hub: LayerTerminal): void {
+			hub.handleInput(UP);
+			hub.handleInput(UP);
+			hub.handleInput("\n");
+		}
+
+		test("saves a named snapshot and marks the round-trip as matching current", () => {
+			const model = makeModel("test", "worker-model");
+			const settings = Settings.isolated({ modelRoles: { default: "test/worker-model" } });
+			const { hub, onSavePreset } = createHub([model], { scoped: true, settings });
+
+			openPresets(hub);
+			expect(screen(hub)).toContain("No presets yet");
+			hub.handleInput("\n"); // The only row is "+ Save current as preset…": open the name input.
+			for (const ch of "Codex Only") hub.handleInput(ch);
+			hub.handleInput("\n");
+
+			expect(onSavePreset).toHaveBeenCalledWith("Codex Only");
+			const rendered = screen(hub);
+			expect(rendered).toContain("Codex Only");
+			expect(rendered).toContain("matches current");
+			expect(rendered).not.toContain("No presets yet");
+			// The cursor landed on the saved row, so Enter loads it rather than opening the input again.
+			expect(footer(hub)).toContain("load");
+		});
+
+		test("freezes keyboard, mouse, mutations, and cancellation while a preset apply is pending", async () => {
+			const model = makeModel("test", "worker-model");
+			const settings = withGlobalPresets({ alpha: rawPreset, beta: rawPreset });
+			const apply = Promise.withResolvers<{ applied: boolean; error?: string }>();
+			let applyCount = 0;
+			const onApplyPreset = vi.fn<NonNullable<ModelHubCallbacks["onApplyPreset"]>>(() =>
+				++applyCount === 1 ? apply.promise : { applied: true },
+			);
+			const { hub, onCancel, onDeletePreset } = createHub([model], {
+				scoped: true,
+				settings,
+				callbacks: { onApplyPreset },
+			});
+
+			openPresets(hub);
+			hub.handleInput("\n"); // Load "alpha".
+			expect(onApplyPreset.mock.calls.map(call => call[0])).toEqual(["alpha"]);
+			expect(screen(hub)).toContain("applying…");
+
+			hub.render(220); // Establish mouse geometry before the pending inputs.
+			hub.handleInput("x");
+			hub.handleInput("x");
+			hub.handleInput(DOWN);
+			hub.handleInput("\x1b[<65;100;10M");
+			hub.handleInput(ESC);
+			expect(onCancel).not.toHaveBeenCalled();
+			expect(onDeletePreset).not.toHaveBeenCalled();
+
+			apply.resolve({ applied: false, error: "expected rejection" });
+			await apply.promise;
+			await Promise.resolve();
+			await Promise.resolve();
+			// Settled (refused or not): the cursor never moved, so Enter retries the same preset.
+			hub.handleInput("\n");
+			expect(onApplyPreset.mock.calls.map(call => call[0])).toEqual(["alpha", "alpha"]);
+		});
+
+		test("requires an armed second delete and rejects invalid names without closing the input", () => {
+			const model = makeModel("test", "worker-model");
+			const settings = withGlobalPresets({ alpha: rawPreset });
+			const { hub, onDeletePreset, onSavePreset } = createHub([model], { scoped: true, settings });
+
+			openPresets(hub);
+			hub.handleInput("x");
+			expect(onDeletePreset).not.toHaveBeenCalled();
+			expect(screen(hub)).toContain("press x again to delete alpha");
+			expect(footer(hub)).toContain('again to delete "alpha"');
+			hub.handleInput(DOWN); // Disarm and move to "+ Save current…".
+			expect(screen(hub)).not.toContain("press x again");
+			hub.handleInput("\n");
+			for (const ch of "1bad") hub.handleInput(ch);
+			hub.handleInput("\n");
+			expect(onSavePreset).not.toHaveBeenCalled();
+			expect(footer(hub)).toContain("Name must start with a letter");
+			hub.handleInput(ESC);
+			hub.handleInput(UP);
+			hub.handleInput("x");
+			hub.handleInput("x");
+			expect(onDeletePreset).toHaveBeenCalledWith("alpha");
+			expect(screen(hub)).toContain("No presets yet");
+		});
+
+		test("keeps armed delete confirmation visible at narrow widths with a long preset name", () => {
+			const model = makeModel("test", "worker-model");
+			const name = "extraordinarily-long-preset-name-for-narrow-layouts";
+			const settings = withGlobalPresets({ [name]: rawPreset });
+			const { hub } = createHub([model], { scoped: true, settings });
+
+			openPresets(hub);
+			hub.handleInput("x");
+
+			expect(screen(hub, 44)).toContain("press x again to delete");
+			expect(footer(hub, 44)).toContain("press x again to delete");
+		});
+
+		test("the Presets scope lists the saved presets as picker rows and activating one loads it", () => {
+			const model = makeModel("test", "worker-model");
+			const other = makeModel("test", "other-model");
+			const settings = withGlobalPresets({ slow: { ...rawPreset, roles: { default: "test/other-model" } } });
+			settings.setModelRole("default", "test/worker-model");
+			saveModelPreset(settings, "fast");
+			const { hub, onApplyPreset } = createHub([model, other], { scoped: true, settings });
+			const picker = firstOfKind(hub.term.surface.layer()[0]!, "picker")!;
+			const shown = () => picker.props() as TspPickerProps;
+
+			picker.handlers.onAction?.("scope", { type: "action", key: "", act: "scope", value: "presets", mods: [] });
+			expect(shown().scopes?.find(scope => scope.id === "presets")).toMatchObject({ label: "Presets", count: 2 });
+			expect(shown().items?.map(item => item.id)).toEqual(["preset:fast", "preset:slow", "newPreset"]);
+			expect(
+				shown()
+					.items?.find(item => item.id === "preset:fast")
+					?.badges?.map(badge => badge.text),
+			).toEqual(["matches current"]);
+			expect(shown().items?.find(item => item.id === "preset:slow")?.badges).toBeUndefined();
+
+			picker.handlers.onActivate?.("preset:slow", { type: "activate", key: "", item: "preset:slow" });
+			expect(onApplyPreset.mock.calls.map(call => call[0])).toEqual(["slow"]);
 		});
 	});
 });

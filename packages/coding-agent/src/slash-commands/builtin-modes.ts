@@ -18,7 +18,6 @@ import {
 	deleteModelPreset,
 	formatModelPresetSwitch,
 	getModelPresetNames,
-	isCleanModelPresetSwitch,
 	isValidModelPresetName,
 	type ModelPresetSession,
 	modelPresetSavedMessage,
@@ -659,14 +658,14 @@ export const BUILTIN_MODE_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec> = [
 	{
 		name: "modelpreset",
 		icon: "model",
-		description: "Save and switch model presets (role models + thinking level)",
+		description: "Save and switch model presets (role models, fallback chains, cycle order, thinking level)",
 		acpDescription: "Manage model presets",
 		acpInputHint: "[list|save|switch|delete] [name]",
 		inlineHint: "[save|switch|delete|list] [name]",
 		subcommands: subcommands({
 			list: "List saved presets",
-			save: ["Save the current role models and thinking level", "<name>"],
-			switch: ["Apply a saved preset", "<name>"],
+			save: ["Save the current routing setup (roles, chains, cycle, thinking)", "<name>"],
+			switch: ["Apply a saved preset for this session (never persisted)", "<name>"],
 			delete: ["Delete a saved preset", "<name>"],
 		}),
 		allowArgs: true,
@@ -829,18 +828,19 @@ async function runPresetsCommand(
 	if (!name) return { message: `Usage: /modelpreset ${sub} <name>`, usage: true };
 	if (sub === "save") {
 		if (!isValidModelPresetName(name)) {
-			return { message: `Invalid preset name "${name}": use a letter, then letters, digits, - or _`, usage: true };
+			return { message: `Invalid preset name "${name}": use a letter, then letters, digits, space, - or _`, usage: true };
 		}
 		saveModelPreset(settings, name);
 		return { message: modelPresetSavedMessage(settings, name), changedConfig: true };
 	}
 	if (sub === "switch") {
 		const result = await applyModelPreset(settings, session, name);
+		// Session-scoped: nothing is persisted, but the effective routing changed for hosts that mirror it.
 		return {
 			message: formatModelPresetSwitch(name, result),
-			failed: !isCleanModelPresetSwitch(result),
-			switched: result.kind === "switched",
-			changedConfig: result.kind === "switched" || result.kind === "failed",
+			failed: !result.applied,
+			switched: result.applied,
+			changedConfig: result.applied,
 		};
 	}
 	const result = deleteModelPreset(settings, name);
