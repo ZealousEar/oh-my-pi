@@ -16,12 +16,15 @@ import {
 import type { Page } from "puppeteer-core";
 import { rejectionOf } from "../helpers/rejection";
 import { chromiumHost } from "../helpers/Ucodingagen3";
+import { grantBrowserFixtureScope } from "./browser-scope";
 import { chromiumAvailable } from "./chromium-probe";
 
 const chromium = await chromiumAvailable();
 const timeout = 30_000;
 let headless: PuppeteerBrowserHandle | undefined;
-const tab = chromiumHost("browser-webmcp-test").tab("webmcp");
+const host = chromiumHost("browser-webmcp-test");
+grantBrowserFixtureScope(host.session);
+const tab = host.tab("webmcp");
 
 beforeAll(async () => {
 	if (!chromium) return;

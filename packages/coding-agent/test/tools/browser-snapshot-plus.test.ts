@@ -2,7 +2,8 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { disposeAllVmContexts } from "@oh-my-pi/pi-coding-agent/eval/js/context-manager";
 import { buildAriaSnapshotScript } from "@oh-my-pi/pi-coding-agent/tools/browser";
 import { releaseAllTabs } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
-import { browserHarness, browserValue, htmlUrl } from "../helpers/Ucodingagen5";
+import { browserHarness, browserSession, browserValue, htmlUrl } from "../helpers/Ucodingagen5";
+import { grantBrowserFixtureScope } from "./browser-scope";
 import { chromiumAvailable } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
@@ -14,7 +15,7 @@ afterAll(async () => {
 
 describe.skipIf(!CHROMIUM_AVAILABLE)("browser snapshot and readable parity", () => {
 	test("filters snapshots, scopes observations, diffs revisions, and extracts selected sections", async () => {
-		const { invoke, tab: forTab } = browserHarness();
+		const { invoke, tab: forTab } = browserHarness(grantBrowserFixtureScope(browserSession()));
 		const name = `snapshot-plus-${crypto.randomUUID()}`;
 		const tab = forTab(name);
 		const filler = Array.from({ length: 24 }, (_, index) => `<p>Reference line ${index}</p>`).join("");
@@ -102,7 +103,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("browser snapshot and readable parity", () 
 
 	// #16622: `frame.ariaSnapshot({ diff: true })` ignored `diff` and returned the full text every time.
 	test("revisions frame snapshots per frame across reacquired frame handles", async () => {
-		const { tab: forTab } = browserHarness();
+		const { tab: forTab } = browserHarness(grantBrowserFixtureScope(browserSession()));
 		const tab = forTab(`snapshot-frame-diff-${crypto.randomUUID()}`);
 		const content = `${Array.from({ length: 24 }, (_, index) => `<p>Frame content ${index}.</p>`).join("")}<button>Run cell</button>`;
 		await tab.open(
@@ -133,7 +134,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("browser snapshot and readable parity", () 
 	}, 60_000);
 
 	test("masks password field values in ARIA snapshots like observe() does", async () => {
-		const { tab: forTab } = browserHarness();
+		const { tab: forTab } = browserHarness(grantBrowserFixtureScope(browserSession()));
 		const name = `snapshot-password-${crypto.randomUUID()}`;
 		const tab = forTab(name);
 		const secret = "Fake-Secret-9931";
@@ -265,7 +266,7 @@ await tab.evaluate((s, p, l) => {
 	}, 60_000);
 
 	test("masks password fields on XHTML pages, whose tag names are lowercase", async () => {
-		const { tab: forTab } = browserHarness();
+		const { tab: forTab } = browserHarness(grantBrowserFixtureScope(browserSession()));
 		const name = `snapshot-password-xhtml-${crypto.randomUUID()}`;
 		const tab = forTab(name);
 		const secret = "Fake-Xhtml-Secret-4417";

@@ -70,6 +70,8 @@ export function chromiumHost(toolCallId: string, cwd = process.cwd()) {
 	const invoke = (parameters: unknown, signal?: AbortSignal) =>
 		prelude.invoke(parameters, { session, toolCallId, signal });
 	return {
+		session,
+		session,
 		invoke,
 		tab(name: string) {
 			const rawRun = (code: string, timeout?: number, signal?: AbortSignal) =>

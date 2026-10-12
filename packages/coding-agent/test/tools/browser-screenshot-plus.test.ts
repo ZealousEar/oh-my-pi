@@ -8,6 +8,7 @@ import { releaseAllTabs } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supe
 import { EvalTool } from "@oh-my-pi/pi-coding-agent/tools/eval";
 import type { ScreenshotResult } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-protocol";
 import { browserHarness, browserSession, resultText, browserValue, htmlUrl } from "../helpers/Ucodingagen5";
+import { grantBrowserFixtureScope } from "./browser-scope";
 import { chromiumAvailable } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
@@ -19,7 +20,7 @@ afterAll(async () => {
 
 describe.skipIf(!CHROMIUM_AVAILABLE)("browser screenshot parity", () => {
 	test("annotates observed ids, detects pixel changes, writes JPEG screenshots, and prints PDF", async () => {
-		const { invoke, tab: forTab } = browserHarness();
+		const { invoke, tab: forTab } = browserHarness(grantBrowserFixtureScope(browserSession()));
 		const name = `screenshot-plus-${crypto.randomUUID()}`;
 		const tab = forTab(name);
 		const html = `<!doctype html><html><head><style>
@@ -164,7 +165,7 @@ body { margin: 0; }
 		}) => Promise<void>,
 	) {
 		return withoutBackendOverrides(async () => {
-			const { tab: forTab } = browserHarness(browserSession({}, { getActiveModel: () => model }));
+			const { tab: forTab } = browserHarness(grantBrowserFixtureScope(browserSession({}, { getActiveModel: () => model })));
 			const tab = forTab(`screenshot-click-${crypto.randomUUID()}`);
 			try {
 				await tab.open(targetPage(center[0] - 20, center[1] - 20), viewport);
@@ -201,14 +202,14 @@ body { margin: 0; }
 
 	test("a 1920x1080 screenshot passes through an Eval cell at full size, with no second resize", async () => {
 		await withoutBackendOverrides(async () => {
-			const session = browserSession(
+			const session = grantBrowserFixtureScope(browserSession(
 				{ "async.enabled": false },
 				{
 					getSessionSpawns: () => null,
 					getEvalSessionId: () => "browser-screenshot-eval",
 					getEvalPreludes: () => [prelude],
 				},
-			);
+			));
 			const prelude = createBrowserPrelude(session);
 			const name = `screenshot-eval-${crypto.randomUUID()}`;
 			// Eval shrinks any other cell image past 1568px and says so in a note of its own.

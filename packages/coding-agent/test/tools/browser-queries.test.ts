@@ -2,11 +2,12 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { disposeAllVmContexts } from "@oh-my-pi/pi-coding-agent/eval/js/context-manager";
 import { releaseAllTabs } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
 import { TERN_KIT_SOURCE } from "@oh-my-pi/pi-coding-agent/tools/browser/tern/page-kit";
-import { browserHarness, browserValue, htmlUrl } from "../helpers/Ucodingagen5";
+import { browserHarness, browserSession, browserValue, htmlUrl } from "../helpers/Ucodingagen5";
+import { grantBrowserFixtureScope } from "./browser-scope";
 import { chromiumAvailable } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
-const { tab } = browserHarness();
+const { tab } = browserHarness(grantBrowserFixtureScope(browserSession()));
 const main = tab("queries");
 const names = tab("queries-role-names");
 const ax = tab("queries-role-ax");

@@ -27,8 +27,9 @@ import {
 	pageWaitShown,
 } from "./menu-path";
 import { INTERACTIVE_ROLES, parseAriaSnapshot } from "./snapshot-plus";
-import type { TabCallStep } from "./tab-call";
-import { runInTab } from "./tab-supervisor";
+import { classifyBrowserDispatch } from "./automation-classify";
+import { renderTabCall, type TabCallStep } from "./tab-call";
+import { getTab, runInTab } from "./tab-supervisor";
 
 const TAB_ROLES: ActRoles = {
 	control: node => INTERACTIVE_ROLES[node.role] === true,
@@ -135,12 +136,34 @@ export interface TabActOptions {
 }
 
 /** Budget-sharing runner for the tab calls one helper makes. */
-function tabCaller(session: ToolSession, name: string, timeoutMs: number, signal: AbortSignal | undefined) {
+function tabCaller(
+	session: ToolSession,
+	name: string,
+	timeoutMs: number,
+	signal: AbortSignal | undefined,
+	invocationId?: string,
+) {
 	const deadline = Date.now() + timeoutMs;
 	return async (callChain: TabCallStep[]): Promise<unknown> => {
 		const remaining = deadline - Date.now();
 		if (remaining <= 0) throw new ToolError(`Tab helper timed out after ${timeoutMs}ms`);
-		const { returnValue } = await runInTab(name, { callChain, timeoutMs: remaining, signal, session });
+		// Each step is a dispatch like any other: classified by its terminal helper, so `tab.act`'s picks and
+		// fills need the same scopes as the equivalent `tab.click`/`tab.fill`.
+		const tab = getTab(name);
+		const automation = classifyBrowserDispatch(
+			{ action: "call", chain: callChain, name },
+			tab?.info.url,
+			renderTabCall(callChain),
+			{ ownsTarget: tab ? tab.backend !== "worker" || tab.ownsPage : false, invocationId },
+		);
+		const { returnValue } = await runInTab(name, {
+			callChain,
+			timeoutMs: remaining,
+			signal,
+			session,
+			automation,
+			...(invocationId ? { invocationId } : {}),
+		});
 		return returnValue;
 	};
 }
@@ -200,8 +223,9 @@ export async function actInTab(
 	options: TabActOptions,
 	timeoutMs: number,
 	signal?: AbortSignal,
+	invocationId?: string,
 ): Promise<ActDecision> {
-	const call = tabCaller(session, name, timeoutMs, signal);
+	const call = tabCaller(session, name, timeoutMs, signal, invocationId);
 	const snapshot = await call([{ method: "ariaSnapshot", args: [{ boxes: true }] }]);
 	if (typeof snapshot !== "string") throw new ToolError("tab.act() needs a text ARIA snapshot of the tab");
 	const page = await call([
@@ -284,8 +308,9 @@ export async function expectInTab(
 	options: { threshold?: number },
 	timeoutMs: number,
 	signal?: AbortSignal,
+	invocationId?: string,
 ): Promise<ExpectVerdict> {
-	const call = tabCaller(session, name, timeoutMs, signal);
+	const call = tabCaller(session, name, timeoutMs, signal, invocationId);
 	const url = String(await call([{ method: "url", args: [] }]));
 	const title = String(await call([{ method: "title", args: [] }]));
 	const shot = await call([{ method: "screenshot", args: [{ silent: true }] }]);

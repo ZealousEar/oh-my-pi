@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { browserHost, disposeBrowsers, valueOf } from "../helpers/Ucodingagen6";
+import { grantBrowserFixtureScope, loopbackOrigins } from "./browser-scope";
 import { chromiumAvailable } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
@@ -48,6 +49,7 @@ client.send = (method, ...args) => (method === "Fetch.disable" ? Promise.withRes
 /** A fresh host with tab `name` open on the fixture page. */
 async function openTab(name: string, extra: object = {}) {
 	const host = browserHost();
+	grantBrowserFixtureScope(host.session, loopbackOrigins(server.port));
 	await host.invoke({ action: "open", name, url: `${baseUrl}/`, ...extra });
 	return host;
 }

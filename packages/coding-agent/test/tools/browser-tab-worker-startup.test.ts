@@ -24,6 +24,7 @@ import {
 } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
 import type { CDPSession } from "puppeteer-core";
+import { grantBrowserFixtureScope } from "./browser-scope";
 import { chromiumAvailable, visibleBrowserAvailable } from "./chromium-probe";
 
 setDefaultTimeout(45_000);
@@ -54,12 +55,12 @@ function headless(): PuppeteerBrowserHandle {
 	return sharedHeadless;
 }
 
-const session = {
+const session = grantBrowserFixtureScope({
 	cwd: process.cwd(),
 	hasUI: false,
 	settings: Settings.isolated(),
 	getSessionFile: () => null,
-} as unknown as ToolSession;
+} as unknown as ToolSession);
 
 const html = (body: string): string => `data:text/html,${encodeURIComponent(body)}`;
 

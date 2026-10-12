@@ -21,6 +21,7 @@ import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
 import { ToolAbortError, ToolError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
 import type { Browser, Page } from "puppeteer-core";
 import { rejectionOf } from "../helpers/rejection";
+import { grantBrowserFixtureScope } from "./browser-scope";
 import { chromiumAvailable } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
@@ -33,7 +34,7 @@ async function tempDir(prefix = "omp-browser-download-test-"): Promise<string> {
 }
 
 function browserHost(settings: Record<string, unknown> = {}) {
-	const session: ToolSession = {
+	const session: ToolSession = grantBrowserFixtureScope({
 		cwd: process.cwd(),
 		hasUI: false,
 		getSessionFile: () => null,
@@ -48,7 +49,7 @@ function browserHost(settings: Record<string, unknown> = {}) {
 			"tools.maxTimeout": 0,
 			...settings,
 		}),
-	};
+	});
 	const prelude = createBrowserPrelude(session);
 	const invoke = (parameters: unknown, signal?: AbortSignal) =>
 		prelude.invoke(parameters, { session, toolCallId: `browser-open-options-${crypto.randomUUID()}`, signal });

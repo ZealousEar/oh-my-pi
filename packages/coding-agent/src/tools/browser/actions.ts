@@ -38,7 +38,9 @@ import { isTernUnavailable } from "./tern/wire";
 import { WebKitUnavailableError } from "./webkit/host";
 import { installWebKitEngine, webKitEngineToInstall } from "./webkit/install";
 import { VIEWER_PLATFORMS } from "./webkit/kind";
-import type { ScreenshotResult } from "./tab-protocol";
+import { originOf, type ScreenshotResult } from "./tab-protocol";
+import type { ExecuteTaskParams } from "./task/run";
+import type { BrowserTaskResult } from "./task/types";
 import type { OutputMeta } from "../output-meta-format";
 import type { Viewport } from "puppeteer-core";
 import {
@@ -48,6 +50,7 @@ import {
 	claimTabName,
 	getTab,
 	listTabs,
+	reapAbandonedTabs,
 	releaseAllTabs,
 	releaseTabsForOwner,
 	releaseIdleTabsForOwner,
@@ -61,7 +64,7 @@ import {
 } from "./tab-supervisor";
 import { assertActEnabled, describeActDecision, describeExpectVerdict } from "../act/decide";
 import { actInTab, expectInTab, type TabActOptions } from "./act";
-import { parseTabCall, tabCallBudgetSeconds } from "./tab-call";
+import { parseTabCall, renderTabCall, tabCallBudgetSeconds } from "./tab-call";
 import { redactUrlForLog } from "../../utils/redact-url";
 import { resolveToCwd } from "../path-utils";
 import { renderFunctionRun, renderStatusCallChain } from "../run-code";
@@ -69,8 +72,24 @@ import { ToolAbortError, throwIfAborted } from "../tool-errors";
 import { ToolError } from "../tool-errors";
 import { toolResult } from "../tool-result";
 import { clampTimeout } from "../tool-timeouts";
-
-import { cfgBrowserHeadless, cfgBrowserIdleCloseSec, cfgBrowserWebKit, cfgBrowserWebKitPath } from "./settings";
+import {
+	type AutomationAction,
+	automationDeniedError,
+	decideAutomationAction,
+	getAutomationScopes,
+} from "../automation-policy";
+import { classifyBrowserDispatch, DEFAULT_TAB_NAME } from "./automation-classify";
+import {
+	cfgBrowserHeadless,
+	cfgBrowserIdleCloseSec,
+	cfgBrowserTabsAbandonedIdleHours,
+	cfgBrowserTaskAllowConsequential,
+	cfgBrowserTaskDeadlineSec,
+	cfgBrowserTaskMaxActions,
+	cfgBrowserTaskMaxCalls,
+	cfgBrowserWebKit,
+	cfgBrowserWebKitPath,
+} from "./settings";
 import { cfgToolsMaxTimeout } from "../settings";
 
 import {
@@ -82,8 +101,14 @@ import {
 	URL_SCHEME,
 } from "./select-kind";
 
-const DEFAULT_TAB_NAME = "main";
 const BROWSER_RUN_SCOPE: readonly string[] = ["tab", "page", "browser", "wait", "assert"];
+
+/** Decide a non-run action (open/close) against the session scopes; deny throws `AUTOMATION_DENIED`. */
+function gateBrowserAction(session: ToolSession, action: AutomationAction): void {
+	const now = Date.now();
+	const verdict = decideAutomationAction(action, { scopes: getAutomationScopes(session, now), now });
+	if (verdict.verdict === "deny") throw automationDeniedError(verdict);
+}
 
 const tabCallStepSchema = type({
 	method: "string",
@@ -92,7 +117,7 @@ const tabCallStepSchema = type({
 
 const browserSchema = type({
 	action: type(
-		"'open' | 'close' | 'run' | 'call' | 'act' | 'expect' | 'tabs' | 'targets' | 'chromeDialogs' | 'answerChromeDialog' | 'allowDownloads'",
+		"'open' | 'close' | 'run' | 'call' | 'act' | 'expect' | 'task' | 'tabs' | 'targets' | 'chromeDialogs' | 'answerChromeDialog' | 'allowDownloads'",
 	).describe("operation"),
 	"name?": type("string").describe("tab id (default 'main')"),
 	"url?": type("string").describe("url to open"),
@@ -130,6 +155,19 @@ const browserSchema = type({
 	"persist?": type("boolean").describe(
 		"keep tab live across turn settle and idle close; on a relay tab omp opened, keep it open after the session ends",
 	),
+	"new_tab?": type("boolean").describe(
+		"open a fresh omp-owned tab instead of adopting one (relay or an attached CDP endpoint)",
+	),
+	"goal?": type("string").describe("task: what to accomplish on this tab"),
+	"values?": type({ "[string]": "string" }).describe("task: field values the caller authorizes, by field label"),
+	"expect?": type({
+		"urlIncludes?": "string",
+		"textIncludes?": "string",
+		"selector?": "string",
+	}).describe("task: independent completion checks"),
+	"maxActions?": type("number").describe("task: action bound"),
+	"maxCalls?": type("number").describe("task: judgment-call bound"),
+	"allowConsequential?": type("boolean").describe("task: permit submit/pay/delete-style controls"),
 	"dialog?": type("string").describe("answerChromeDialog: the popup id browser.chromeDialogs() listed"),
 	"button?": type("string").describe("answerChromeDialog: the button to press, or 'Escape'"),
 	"origin?": type("string").describe("allowDownloads: the site (origin or URL) that may download several files"),
@@ -143,6 +181,8 @@ interface BrowserPreludeDetails {
 	name: string;
 	url?: string;
 	browser?: BrowserKindTag;
+	/** `open` on a relay/connected browser: true for an omp-owned tab, false for an adopted user tab. */
+	owned?: boolean;
 	viewport?: { width: number; height: number; deviceScaleFactor?: number };
 	screenshots?: ScreenshotResult[];
 	value?: unknown;
@@ -173,6 +213,12 @@ export function describeBrowserCall(parameters: unknown, result: AgentToolResult
 		}
 		case "expect":
 			return `${name}.expect(${JSON.stringify(parsed.condition ?? "")})`;
+		case "task": {
+			const status =
+				isRecord(result.details) && isRecord(result.details.value) ? result.details.value.status : undefined;
+			const goal = parsed.goal?.trim().split("\n", 1)[0] ?? "";
+			return `${name}.task(${JSON.stringify(goal)})${typeof status === "string" ? ` ${status}` : ""}`;
+		}
 		case "tabs":
 			return "tabs";
 		case "targets":
@@ -230,6 +276,7 @@ export function describeBrowserCallBudget(
 			};
 		}
 		case "act":
+		case "task":
 		case "expect":
 			return { call: `tab.${parsed.action}() on ${tab}` };
 		default:
@@ -272,17 +319,30 @@ function tabOwnerId(session: ToolSession): string | undefined {
 function sweepIdleOwnedTabs(session: ToolSession): Promise<number> {
 	const ownerId = tabOwnerId(session);
 	if (!ownerId) return Promise.resolve(0);
+	const abandonedMs = abandonedIdleMs(session);
+	const abandoned =
+		abandonedMs > 0
+			? reapAbandonedTabs({ idleMs: abandonedMs, ownerId }).then(result => result.closed.length)
+			: Promise.resolve(0);
 	const idleSec = cfgBrowserIdleCloseSec.get(session.settings);
 	if (!(idleSec > 0)) {
 		cancelIdleCloseForOwner(ownerId);
-		return Promise.resolve(0);
+		return abandoned;
 	}
-	return releaseIdleTabsForOwner(ownerId, { idleMs: idleSec * 1000 }).catch((error: unknown) => {
-		logger.debug("Browser idle-close sweep failed", {
-			error: error instanceof Error ? error.message : String(error),
+	return Promise.all([abandoned, releaseIdleTabsForOwner(ownerId, { idleMs: idleSec * 1000 })])
+		.then(([reaped, idle]) => reaped + idle)
+		.catch((error: unknown) => {
+			logger.debug("Browser idle-close sweep failed", {
+				error: error instanceof Error ? error.message : String(error),
+			});
+			return 0;
 		});
-		return 0;
-	});
+}
+
+/** `browser.tabs.abandonedIdleHours` as milliseconds; 0 when disabled or unconfigured. */
+function abandonedIdleMs(session: ToolSession): number {
+	const hours = cfgBrowserTabsAbandonedIdleHours.get(session.settings);
+	return hours > 0 ? hours * 3_600_000 : 0;
 }
 
 export async function invokeBrowser(
@@ -303,9 +363,9 @@ export async function invokeBrowser(
 
 		switch (parsed.action) {
 			case "open":
-				return await openBrowser(session, name, parsed, details, timeoutMs, context.signal);
+				return await openBrowser(session, name, parsed, details, timeoutMs, context);
 			case "close":
-				return await closeBrowser(session, name, parsed, details, timeoutMs, context.signal);
+				return await closeBrowser(session, name, parsed, details, timeoutMs, context);
 			case "tabs":
 				details.value = listTabs();
 				return toolResult(details).done();
@@ -332,7 +392,7 @@ export async function invokeBrowser(
 				if (parsed.fill !== undefined) options.fill = parsed.fill;
 				if (parsed.select !== undefined) options.select = parsed.select;
 				if (parsed.threshold !== undefined) options.threshold = parsed.threshold;
-				const decision = await actInTab(session, name, parsed.intent, options, timeoutMs, context.signal);
+				const decision = await actInTab(session, name, parsed.intent, options, timeoutMs, context.signal, context.toolCallId);
 				details.value = decision;
 				return toolResult(details).text(describeActDecision(parsed.intent, decision)).done();
 			}
@@ -346,10 +406,13 @@ export async function invokeBrowser(
 					parsed.threshold === undefined ? {} : { threshold: parsed.threshold },
 					timeoutMs,
 					context.signal,
+					context.toolCallId,
 				);
 				details.value = verdict.pass;
 				return toolResult(details).text(describeExpectVerdict(parsed.condition, verdict)).done();
 			}
+			case "task":
+				return await taskBrowser(session, name, parsed, details, timeoutMs, context);
 		}
 	} catch (error) {
 		if (error instanceof ToolAbortError) throw error;
@@ -417,13 +480,16 @@ async function openBrowser(
 	params: BrowserParams,
 	details: BrowserPreludeDetails,
 	timeoutMs: number,
-	signal?: AbortSignal,
+	context: EvalPreludeContext,
 ): Promise<AgentToolResult<unknown>> {
+	const { signal } = context;
 	const opener = tabOpener(session);
 	const held = getTab(name);
 	// Another agent's tab under the name is refused before an engine is installed or a browser discovered, and so is an
 	// ancestor's that the open would close to reopen.
 	if (held) claimTabName(held, opener, replacesTab(held, params) ? "replace" : "reuse");
+	// `new_tab` preflight before any browser is downloaded, launched, or connected.
+	if (params.new_tab) assertNewTabApplies(params, await resolveBrowserKind(params, session));
 	const webkitDownloadFailure = await installWebKitForOpen(session, params, signal);
 	const resolved = await resolveBrowserKind(params, session);
 	const autoTern = resolved.kind === "tern" && params.app !== "tern" && params.target === undefined;
@@ -507,7 +573,7 @@ async function openBrowser(
 		);
 		const remainingMs = Math.max(1, timeoutMs - (performance.now() - startedAt));
 		try {
-			return await openOnKind(session, opener, name, params, details, kind, remainingMs, notes, signal);
+			return await openOnKind(session, opener, name, params, details, kind, remainingMs, notes, context);
 		} catch (error) {
 			if (signal?.aborted) throw error;
 			let next: BrowserKind;
@@ -538,6 +604,20 @@ async function openBrowser(
 			});
 			kind = next;
 		}
+	}
+}
+
+/** `new_tab` only makes sense on a browser someone else drives, and never alongside a `target` to adopt. */
+function assertNewTabApplies(params: BrowserParams, kind: BrowserKind): void {
+	if (params.target !== undefined) {
+		throw new ToolError(
+			"browser open: new_tab and target are mutually exclusive — a fresh tab has no existing target to select.",
+		);
+	}
+	if (kind.kind !== "relay" && kind.kind !== "connected") {
+		throw new ToolError(
+			`browser open: new_tab is only for user-driven browsers (app: "relay" or a CDP endpoint URL), not ${describeKind(kind)}; omp's own and spawned browsers already own their page.`,
+		);
 	}
 }
 
@@ -687,8 +767,9 @@ async function openOnKind(
 	kind: BrowserKind,
 	timeoutMs: number,
 	notes: readonly string[],
-	signal?: AbortSignal,
+	context: EvalPreludeContext,
 ): Promise<AgentToolResult<unknown>> {
+	const { signal } = context;
 	const downloadsPath = params.downloads === undefined ? undefined : resolveToCwd(params.downloads, session.cwd);
 	details.browser = kind.kind;
 
@@ -711,6 +792,31 @@ async function openOnKind(
 			"The omp browser relay cannot point a tab's downloads at a folder: open the tab without `downloads`, and pass `{ dir, filename }` to tab.waitForDownload() to have each file named and moved; tab.downloads() reports where each file is.",
 		);
 	}
+
+	// Policy: opening/navigating an OMP-owned tab is `navigate`; steering a
+	// borrowed user tab to a URL is a mutation of the user's browser. A relay
+	// open borrows only with `target` (otherwise omp opens its own tab); a
+	// connected open borrows unless `new_tab` asks for an owned one; reuse
+	// of a name keeps whatever that tab is. A bare adoption without URL only reads.
+	const known = existing ?? getTab(name);
+	const adopting = known
+		? known.backend === "worker" && !known.ownsPage
+		: kind.kind === "relay"
+			? params.target !== undefined
+			: kind.kind === "connected" && !params.new_tab;
+	gateBrowserAction(session, {
+		surface: "browser",
+		tier: adopting ? (params.url ? "mutate" : "read") : "navigate",
+		action: adopting ? (params.url ? "browser.tab.goto" : "browser.tab.adopt") : "browser.tab.open",
+		target: originOf(params.url),
+		consequential: false,
+		raw: false,
+		// Ownership by construction: OMP creates the page (headless/spawned, a
+		// relay open without a target, `new_tab`); anything else is the user's tab.
+		ownsTarget: !adopting,
+		invocationId: context.toolCallId,
+		summary: `${adopting ? "adopt user tab" : "open owned tab"} ${JSON.stringify(name)}${params.url ? ` at ${originOf(params.url)}` : ""}`,
+	});
 
 	// First browser use may have to download Chrome for Testing (~180 MB).
 	// That is a one-time install, not part of the open, so it runs before the
@@ -794,6 +900,7 @@ async function openOnKind(
 					waitUntil: params.wait_until === "networkidle" ? "networkidle0" : params.wait_until,
 					viewport: params.viewport ? puppeteerViewport(params.viewport) : undefined,
 					target: params.target,
+					createTarget: params.new_tab,
 					timeoutMs,
 					deadlineStartMs: deadlineStart,
 					dialogs: params.dialogs,
@@ -808,6 +915,9 @@ async function openOnKind(
 					// Omitted stays undefined: creation defaults it to false
 					// while reuse by the owner leaves a set value alone.
 					persist: params.persist,
+					session,
+					invocationId: context.toolCallId,
+					abandonedIdleMs: abandonedIdleMs(session),
 				}),
 			);
 		} catch (error) {
@@ -834,8 +944,13 @@ async function openOnKind(
 		details.url = redactUrlForLog(url, "omit");
 		details.viewport = tab.info.viewport;
 		const verb = result.created ? "Opened" : "Reused";
+		// On a user-driven browser say whose tab this is: an owned tab is
+		// omp's to navigate and close; an adopted one is the user's.
+		const userDrivenTab = tab.backend === "worker" && (tab.kindTag === "relay" || tab.kindTag === "connected");
+		if (userDrivenTab) details.owned = tab.ownsPage;
+		const ownership = userDrivenTab ? (tab.ownsPage ? " (owned tab)" : " (adopted tab)") : "";
 		// One line: the tab and its browser, where it landed unless that is the URL the call asked for, and its title.
-		let opened = `${verb} tab ${JSON.stringify(name)} on ${describeBrowser(tab)}`;
+		let opened = `${verb} tab ${JSON.stringify(name)} on ${describeBrowser(tab)}${ownership}`;
 		if (!params.url || !sameAddress(params.url, url)) opened += `, at ${details.url}`;
 		if (title) opened += `, titled ${JSON.stringify(title)}`;
 		const lines = [
@@ -1047,10 +1162,29 @@ async function closeBrowser(
 	params: BrowserParams,
 	details: BrowserPreludeDetails,
 	timeoutMs: number,
-	signal?: AbortSignal,
+	context: EvalPreludeContext,
 ): Promise<AgentToolResult<unknown>> {
+	const { signal } = context;
 	const kill = !!params.kill;
+	// Closing an OMP-owned tab is `navigate`; releasing an adopted user tab
+	// only detaches (release never closes it) and is a read-tier act.
+	const gateClose = (tabName: string): void => {
+		const tab = getTab(tabName);
+		const owned = tab === undefined || tab.backend !== "worker" || tab.ownsPage;
+		gateBrowserAction(session, {
+			surface: "browser",
+			tier: owned ? "navigate" : "read",
+			action: owned ? "browser.tab.close" : "browser.tab.detach",
+			target: originOf(tab?.info.url),
+			consequential: false,
+			raw: false,
+			ownsTarget: owned,
+			invocationId: context.toolCallId,
+			summary: `${owned ? "close owned" : "detach adopted"} tab ${JSON.stringify(tabName)}`,
+		});
+	};
 	if (params.all) {
+		gateClose(name);
 		// Only the caller's own tabs: another agent's tabs (a parent's, a sibling's)
 		// are reaped when that agent disposes. No owner (SDK callers) keeps the
 		// process-wide release.
@@ -1061,6 +1195,7 @@ async function closeBrowser(
 		const text = `Released ${count} managed tab${count === 1 ? "" : "s"}`;
 		return toolResult(details).text(text).done();
 	}
+	gateClose(name);
 	const closed = await untilAborted(signal, () => releaseTab(name, { kill, timeoutMs }));
 	const text = closed ? `Released managed tab ${JSON.stringify(name)}` : `No tab named ${JSON.stringify(name)}`;
 	return toolResult(details).text(text).done();
@@ -1091,6 +1226,7 @@ async function runBrowser(
 	let code: string | undefined;
 	if (callChain !== undefined) {
 		parseTabCall(callChain);
+		code = renderTabCall(callChain);
 	} else {
 		code = resolveBrowserRunCode(params);
 	}
@@ -1099,6 +1235,13 @@ async function runBrowser(
 		details.browser = tab.browser.kind.kind;
 		details.url = tab.info.url;
 	}
+	// Ownership from supervisor state (the gate re-derives it authoritatively
+	// at dispatch; this keeps the descriptor and its summary truthful).
+	const ownsTarget = tab !== undefined && (tab.backend !== "worker" || tab.ownsPage);
+	const automation = classifyBrowserDispatch(params, tab?.info.url, code, {
+		ownsTarget,
+		invocationId: context.toolCallId,
+	});
 
 	const onNotice = print && ((text: string) => print(`${text}\n`));
 	const { displays, returnValue, screenshots } = await runInTab(
@@ -1111,13 +1254,17 @@ async function runBrowser(
 					session,
 					waitsForDownload: callChain[0]?.method === "waitForDownload",
 					onNotice,
+					invocationId: context.toolCallId,
+					automation,
 				}
 			: {
-					code: code!,
+					code,
 					timeoutMs,
 					signal,
 					session,
 					onNotice,
+					invocationId: context.toolCallId,
+					automation,
 				},
 	);
 
@@ -1141,6 +1288,61 @@ async function runBrowser(
 	return toolResult(details)
 		.content([...nonText, { type: "text", text: cappedText }])
 		.done();
+}
+
+/** Typed view of the lazily-required task runner. */
+interface TaskRunner {
+	executeBrowserTask(session: ToolSession, params: ExecuteTaskParams): Promise<BrowserTaskResult>;
+	renderTaskResult(result: BrowserTaskResult): string;
+}
+
+/**
+ * Goal-directed task over one named tab: local candidate derivation, one
+ * metered judgment request per step, guarded execution, and independent
+ * verification of the model's DONE.
+ *
+ * Eval-first-use boundary: the loop pulls in the judgment stack and its prompt
+ * assets, which an ordinary open/observe/click never needs.
+ */
+async function taskBrowser(
+	session: ToolSession,
+	name: string,
+	params: BrowserParams,
+	details: BrowserPreludeDetails,
+	timeoutMs: number,
+	context: EvalPreludeContext,
+): Promise<AgentToolResult<unknown>> {
+	const { signal } = context;
+	const goal = params.goal?.trim();
+	if (goal === undefined || goal.length === 0) {
+		throw new ToolError("Action 'task' requires a non-empty 'goal'.");
+	}
+	const tab = getTab(name);
+	if (tab) {
+		details.browser = tab.browser.kind.kind;
+		details.url = tab.info.url;
+	}
+	const runner: TaskRunner = require("./task/run");
+	// An explicit `timeout` is the caller's deadline for the whole task;
+	// otherwise the task setting applies rather than the 30s per-call default.
+	const deadlineMs = params.timeout === undefined ? cfgBrowserTaskDeadlineSec.get(session.settings) * 1000 : timeoutMs;
+	const result = await runner.executeBrowserTask(session, {
+		name,
+		goal,
+		...(params.values === undefined ? {} : { values: params.values }),
+		...(params.expect === undefined ? {} : { expect: params.expect }),
+		...(params.maxActions === undefined ? {} : { maxActions: params.maxActions }),
+		...(params.maxCalls === undefined ? {} : { maxCalls: params.maxCalls }),
+		allowConsequential: params.allowConsequential ?? cfgBrowserTaskAllowConsequential.get(session.settings),
+		deadlineMs,
+		maxActionsDefault: cfgBrowserTaskMaxActions.get(session.settings),
+		maxCallsDefault: cfgBrowserTaskMaxCalls.get(session.settings),
+		// Approve-once scopes granted during this invocation bind to it.
+		invocationId: context.toolCallId,
+		...(signal ? { signal } : {}),
+	});
+	details.value = result;
+	return toolResult(details).text(runner.renderTaskResult(result)).done();
 }
 
 function describeBrowser(tab: TabSession): string {

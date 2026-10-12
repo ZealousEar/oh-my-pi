@@ -23,6 +23,7 @@ import { releaseAllTabs } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supe
 import { TERN_KIT_SOURCE } from "@oh-my-pi/pi-coding-agent/tools/browser/tern/page-kit";
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
 import { rejectionOf } from "../helpers/rejection";
+import { grantBrowserFixtureScope } from "./browser-scope";
 import { chromiumAvailable } from "./chromium-probe";
 import type { ElementHandle, Page } from "puppeteer-core";
 
@@ -43,7 +44,7 @@ function valueFrom<T>(result: { details?: unknown }): T {
 }
 
 function makeSession(): ToolSession {
-	return {
+	return grantBrowserFixtureScope({
 		cwd: tempDir,
 		hasUI: false,
 		getSessionFile: () => null,
@@ -57,7 +58,7 @@ function makeSession(): ToolSession {
 			"browser.tern": false,
 			"tools.maxTimeout": 0,
 		}),
-	};
+	});
 }
 
 interface OpenTab {

@@ -9,7 +9,9 @@ import type {
 import { DownloadPairing } from "../download-pairing";
 import { onForeignFramesHidden } from "../foreign-frames";
 import { attachmentEnded } from "./attachments";
+import { noteUserRegroup } from "./groups";
 import { broadcastRelayEvent } from "./relay";
+import { forgetTabMarker } from "./tab-marks";
 import { snapshot } from "./tabs";
 
 /** Pairs the downloads driven tabs' pages report with Chrome's download items. */
@@ -228,7 +230,8 @@ export function installRelayEvents(): void {
 		if (snap) broadcastRelayEvent({ t: "tabCreated", tab: snap });
 	});
 
-	chrome.tabs.onUpdated.addListener((_tabId, _changeInfo, tab) => {
+	chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
+		if (changeInfo.groupId !== undefined) noteUserRegroup(tab);
 		const snap = snapshot(tab);
 		if (snap) broadcastRelayEvent({ t: "tabUpdated", tab: snap });
 	});
@@ -246,6 +249,7 @@ export function installRelayEvents(): void {
 	});
 
 	chrome.tabs.onRemoved.addListener(tabId => {
+		forgetTabMarker(tabId);
 		broadcastRelayEvent({ t: "tabRemoved", tabId });
 	});
 }

@@ -2,6 +2,7 @@ import type { Server } from "bun";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as path from "node:path";
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
+import { grantBrowserFixtureScope, loopbackOrigins } from "./browser-scope";
 import { chromiumAvailable } from "./chromium-probe";
 import { browserInvoker, browserValue, cleanUpBrowser, managedChromiumSession } from "../helpers/ucodingagen7";
 
@@ -10,7 +11,7 @@ const fixtureDir = path.join(import.meta.dir, "../fixtures");
 const reactFixture = Bun.file(path.join(fixtureDir, "react-18.3.1.production.min.js"));
 const reactDomFixture = Bun.file(path.join(fixtureDir, "react-dom-18.3.1.production.min.js"));
 
-const session: ToolSession = managedChromiumSession();
+const session: ToolSession = grantBrowserFixtureScope(managedChromiumSession());
 const invoke = browserInvoker(session, "browser-react-vitals");
 
 function directCall(name: string, method: string, args: unknown[] = []) {
@@ -67,6 +68,7 @@ ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(
 			);
 		},
 	});
+	grantBrowserFixtureScope(session, loopbackOrigins(server.port));
 });
 
 afterAll(async () => {

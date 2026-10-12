@@ -28,6 +28,12 @@ const APP_KEYWORDS: readonly string[] = ["relay", "tern", "webkit", "chromium", 
 /** A `scheme://` string names a CDP endpoint to attach to; Windows drive paths (`C:\`) do not match. */
 export const URL_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
 
+/** Surfaced when the relay is the selected identity (`app: "relay"` or `browser.relay`) but `PI_BROWSER_RELAY=0` turned it off. */
+export const RELAY_DISABLED_MESSAGE =
+	"Browser relay is the configured browser identity (browser.relay) but PI_BROWSER_RELAY=0 disabled it; " +
+	"re-enable the relay, or choose a different identity explicitly per call " +
+	'(app: "own" or "chromium" for omp\'s own browser, an executable path, or a CDP endpoint URL). No other profile is used implicitly.';
+
 export function configuredRelayUrl(session: ToolSession, env: Record<string, string | undefined>): string | undefined {
 	const url = cfgBrowserRelayUrl.get(session.settings);
 	return isRelayOnly(env) ? (env.PI_PANEL_RELAY_URL ?? url) : url;
@@ -40,6 +46,10 @@ export function configuredRelayUrl(session: ToolSession, env: Record<string, str
  * {@link ownBrowserKind}. `app: "auto"` skips the relay. Tern and cmux are automatic only while no
  * other omp owns the terminal, and no user surface is automatic for a subagent.
  * `PI_BROWSER_RELAY=only` (side-panel sessions) sends every open to the relay and rejects any other `app`.
+ *
+ * The relay is an identity, not a preference: when `app: "relay"` or the `browser.relay` setting selects it and
+ * `PI_BROWSER_RELAY=0` disables it, the call fails ({@link RELAY_DISABLED_MESSAGE}) instead of silently driving
+ * a different cookie jar.
  */
 export function selectBrowserKind(
 	params: BrowserParams,
@@ -71,11 +81,11 @@ export function selectBrowserKind(
 	const relayUrl = cfgBrowserRelayUrl.get(session.settings);
 	switch (app) {
 		case "relay": {
-			// Wins over every setting; PI_BROWSER_RELAY stays the final kill switch
-			// (a relay that is down would otherwise brick the tool).
+			// Wins over every setting; PI_BROWSER_RELAY stays the final kill switch, but a kill
+			// switch disables the browser: it never re-points the agent at a different cookie jar.
 			const relayKind = selectRelayKind({ settingEnabled: true, url: relayUrl }, env);
 			if (relayKind) return relayKind;
-			break;
+			throw new Error(RELAY_DISABLED_MESSAGE);
 		}
 		case "tern": {
 			const ternKind = resolveTernKind({ settingEnabled: true }, env);
@@ -98,12 +108,16 @@ export function selectBrowserKind(
 			return ownBrowserKind(params, session, env);
 	}
 	// Relay before cdpUrl among settings: enabling the opt-out-by-default relay is a deliberate
-	// mode selection, while cdpUrl is a standing fallback endpoint; an explicit app wins over both.
-	// A `/tan` clone (task depth 0) keeps its parent's defaults.
+	// identity selection (the user's own logged-in Chrome), while cdpUrl is a standing endpoint.
+	// A configured relay is the default identity, not a preference: when the environment disables
+	// it the call fails instead of silently driving another profile. An explicit app wins over both.
+	// A `/tan` clone (task depth 0) keeps its parent's defaults; subagents never get the relay implicitly.
 	const subagent = (session.taskDepth ?? 0) > 0;
 	if (app !== "auto" && !subagent) {
-		const relayKind = selectRelayKind({ settingEnabled: cfgBrowserRelay.get(session.settings), url: relayUrl }, env);
+		const settingEnabled = cfgBrowserRelay.get(session.settings);
+		const relayKind = selectRelayKind({ settingEnabled, url: relayUrl }, env);
 		if (relayKind) return relayKind;
+		if (settingEnabled) throw new Error(RELAY_DISABLED_MESSAGE);
 	}
 	const configuredCdpUrl = cfgBrowserCdpUrl.get(session.settings)?.trim();
 	if (configuredCdpUrl) return { kind: "connected", cdpUrl: configuredCdpUrl.replace(/\/+$/, "") };
