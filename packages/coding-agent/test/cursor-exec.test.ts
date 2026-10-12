@@ -639,8 +639,9 @@ describe("bash deadline translation", () => {
 	}
 
 	it.each<[string, "piBash" | "shell", Record<string, number>, number | undefined, boolean | undefined]>([
-		// `optional int32`: a present 0 is bash's documented "no deadline", not unset.
-		["pi_bash explicit zero disables the deadline", "piBash", { timeout: 0 }, undefined, true],
+		// `optional int32`: a present 0 is bash's documented "no per-call deadline"; the harness wall cap
+		// (tools.wallCapMs, 3600s by default) still bounds the call, so the effective deadline is the cap.
+		["pi_bash explicit zero is bounded by the wall cap", "piBash", { timeout: 0 }, 3600, undefined],
 		["pi_bash omitted timeout uses the default", "piBash", {}, 300, undefined],
 		["pi_bash positive timeout passes through", "piBash", { timeout: 42 }, 42, undefined],
 		// Passed through, bash would clamp a negative to its 1s floor.

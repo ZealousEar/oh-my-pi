@@ -339,8 +339,17 @@ function exitWithoutTerminal(): never {
 	process.exit(2);
 }
 
-/** Reads a non-TTY stdin stream as prompt text. */
-export async function readPipedInput(): Promise<string | undefined> {
+/** First-byte window for piped stdin under `-p <prompt>`; a silent pipe past it is ignored. */
+const PRINT_STDIN_FIRST_BYTE_GRACE_MS = 5000;
+
+/**
+ * Reads a non-TTY stdin stream as prompt text.
+ *
+ * `firstByteGraceMs`: stop waiting when the pipe yields no data within the window and
+ * treat stdin as absent. Once the first chunk arrives, the stream is read to EOF with no
+ * deadline, so slow producers that have started writing are never truncated.
+ */
+export async function readPipedInput(options?: { firstByteGraceMs?: number }): Promise<string | undefined> {
 	if (process.stdin.isTTY === true) return undefined;
 	// A producer that never writes nor closes would block startup silently: say so after 1s.
 	const notice = isBunTestRuntime()
@@ -352,12 +361,47 @@ export async function readPipedInput(): Promise<string | undefined> {
 			}, 1000);
 	notice?.unref?.();
 	try {
-		const text = await Bun.stdin.text();
-		return text.trim().length === 0 ? undefined : text;
+		const text =
+			options?.firstByteGraceMs === undefined
+				? await Bun.stdin.text()
+				: await readStdinWithFirstByteGrace(options.firstByteGraceMs);
+		return text === undefined || text.trim().length === 0 ? undefined : text;
 	} catch {
 		return undefined;
 	} finally {
 		clearTimeout(notice);
+	}
+}
+
+async function readStdinWithFirstByteGrace(graceMs: number): Promise<string | undefined> {
+	const reader = (Bun.stdin.stream() as ReadableStream<Uint8Array>).getReader();
+	// The lock must not outlive this read: `process.stdin` shares the same
+	// underlying stream, so a held lock makes every later stdin user throw
+	// "ReadableStream is locked".
+	try {
+		const { promise: expired, resolve: expire } = Promise.withResolvers<"expired">();
+		const timer = setTimeout(() => expire("expired"), graceMs);
+		timer.unref?.();
+		const first = await Promise.race([reader.read(), expired]);
+		clearTimeout(timer);
+		if (first === "expired") {
+			process.stderr.write(
+				`${chalk.dim(`No piped stdin within ${graceMs / 1000}s; continuing with the prompt argument only.`)}\n`,
+			);
+			reader.cancel().catch(() => {});
+			return undefined;
+		}
+		if (first.done) return undefined;
+		const decoder = new TextDecoder();
+		let text = decoder.decode(first.value, { stream: true });
+		for (;;) {
+			const next = await reader.read();
+			if (next.done) break;
+			text += decoder.decode(next.value, { stream: true });
+		}
+		return text + decoder.decode();
+	} finally {
+		reader.releaseLock();
 	}
 }
 
@@ -1843,7 +1887,14 @@ export async function runRootCommand(
 		// Classified before opening storage so database connections pick the right busy timeout.
 		const isProtocolMode = isRpcMode(mode) || mode === "acp";
 		// Protocol modes own stdin; reading it as a prompt would consume JSON-RPC frames.
-		const pipedInput = isProtocolMode ? undefined : await logger.time("readPipedInput", readPipedInput);
+		// `-p` with a prompt argument must not hang on an open-but-silent pipe (e.g. a parent
+		// process that never closes the child's stdin): give the pipe a short first-byte window.
+		const pipedInput = isProtocolMode
+			? undefined
+			: await logger.time("readPipedInput", readPipedInput, {
+					firstByteGraceMs:
+						parsedArgs.print && parsedArgs.messages.length > 0 ? PRINT_STDIN_FIRST_BYTE_GRACE_MS : undefined,
+				});
 		// Without a terminal on stdin the TUI cannot run: such a launch is always headless.
 		const autoPrint =
 			(pipedInput !== undefined || process.stdin.isTTY !== true) &&

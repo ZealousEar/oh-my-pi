@@ -265,6 +265,10 @@ export interface ParsedAgentFields {
 	output?: unknown;
 	thinkingLevel?: ConfiguredThinkingLevel;
 	autoloadSkills?: string[];
+	/**
+	 * Parent skills the spawned session gets. Absent/null or `skills: all` inherits every skill;
+	 * `skills: none` or `[]` passes none; anything else is an allowlist (exact names or globs).
+	 */
 	skills?: string[];
 	readSummarize?: boolean;
 	memory?: boolean;
@@ -361,14 +365,7 @@ export function parseAgentFields(frontmatter: Record<string, unknown>): ParsedAg
 	const autoloadSkills = parseArrayOrCSV(frontmatter.autoloadSkills)
 		?.map(s => s.trim())
 		.filter(Boolean);
-	// Only an absent or null field inherits the parent's skills; any other declaration, empty or malformed
-	// included, is an allowlist and never widens to every skill.
-	const skills =
-		frontmatter.skills == null
-			? undefined
-			: (parseArrayOrCSV(frontmatter.skills)
-					?.map(s => s.trim())
-					.filter(Boolean) ?? []);
+	const skills = parseSkillsAllowlist(frontmatter.skills);
 	return {
 		name,
 		description,
@@ -387,6 +384,22 @@ export function parseAgentFields(frontmatter: Record<string, unknown>): ParsedAg
 		prewalk,
 		advisor,
 	};
+}
+
+function parseSkillsAllowlist(value: unknown): string[] | undefined {
+	// Only an absent or null field (or `all`) inherits the parent's skills; any other declaration, empty or
+	// malformed included, is an allowlist and never widens to every skill.
+	if (value == null) return undefined;
+	const names =
+		parseArrayOrCSV(value)
+			?.map(s => s.trim())
+			.filter(Boolean) ?? [];
+	if (names.length === 1) {
+		const keyword = names[0].toLowerCase();
+		if (keyword === "none") return [];
+		if (keyword === "all") return undefined;
+	}
+	return names;
 }
 
 async function globIf(
