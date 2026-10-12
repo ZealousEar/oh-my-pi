@@ -20,6 +20,7 @@ import { registerPyToolBridge } from "./py/tool-bridge";
 import type { CellTouchLog } from "./touch-log";
 import type { EvalDisplayOutput } from "./types";
 import type { FileChange } from "../tools/file-changes";
+import { firedTimeoutMs } from "./wall-cap";
 
 /**
  * Constructor for a language executor's cancellation error. Each backend
@@ -659,7 +660,10 @@ export async function executeWithKernelBase<
 		if (result.cancelled || abortShield.abortRequested) {
 			const timedOut = result.timedOut || abortShield.timedOut;
 			const annotation = timedOut
-				? formatKernelTimeoutAnnotation(executionTimeoutMs ?? options?.idleTimeoutMs, result.kernelKilled ?? false)
+				? formatKernelTimeoutAnnotation(
+						firedTimeoutMs(abortSource?.reason, executionTimeoutMs ?? options?.idleTimeoutMs),
+						result.kernelKilled ?? false,
+					)
 				: !result.kernelKilled
 					? undefined
 					: abortShield.abortRequested
@@ -693,7 +697,11 @@ export async function executeWithKernelBase<
 			const timedOut =
 				abortShield.timedOut || isTimedOutCancellation(err, cancelledErrorClass, abortShield.signal, deadlineMs);
 			const dumped = await sink.dump(
-				timedOut ? formatTimeoutAnnotation(executionTimeoutMs ?? options?.idleTimeoutMs) : undefined,
+				timedOut
+					? formatTimeoutAnnotation(
+							firedTimeoutMs(abortSource?.reason, executionTimeoutMs ?? options?.idleTimeoutMs),
+						)
+					: undefined,
 			);
 			return kernelResultFromDump(dumped, displayOutputs, {
 				exitCode: undefined,

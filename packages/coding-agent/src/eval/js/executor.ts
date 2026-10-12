@@ -9,6 +9,7 @@ import {
 } from "../../tools/output-meta";
 import { isEvalTimeoutControlEvent, withBridgeTimeoutPause } from "../bridge-timeout";
 import { DisplayOutputCollector, type EvalCellResult } from "../executor-base";
+import { firedTimeoutMs } from "../wall-cap";
 import { executeInVmContext, hasLiveVmContext, JsRunStoppedError } from "./context-manager";
 import { formatCellError } from "./error-text";
 import { installJsPackages } from "./package-installer";
@@ -217,7 +218,11 @@ export async function executeJs(code: string, options: JsExecutorOptions): Promi
 				: isTimeoutReason(packageSignal?.reason);
 			const annotation = runtimeEntered
 				? formatJsStopAnnotation(
-						timedOut ? formatTimeoutNotice(runtimeTimeoutMs ?? options.idleTimeoutMs) : "interrupted",
+						timedOut
+							? formatTimeoutNotice(
+									firedTimeoutMs(options.signal?.reason, runtimeTimeoutMs ?? options.idleTimeoutMs),
+								)
+							: "interrupted",
 						error,
 					)
 				: !timedOut
