@@ -169,6 +169,24 @@ type HoldOptions = Pick<NativeHoldOptions, "duration" | "takeover">;
 type HoldMouseOptions = Pick<NativeHoldOptions, "duration" | "button" | "keys" | "takeover">;
 type ControlAcquireOptions = { reason: string };
 type ObservationResult = ScreenshotResult & { ax: string; nodeCount: number; truncated: boolean };
+type InspectOptions = { maxNodes?: number };
+
+/** Structured accessibility inspection of one window: live geometry plus queried nodes. */
+interface WindowInspection {
+	/** Null once the window is gone from the live roster. */
+	window: {
+		id: string;
+		app: string;
+		title: string;
+		pid?: number;
+		bounds: Bounds;
+		focused: boolean;
+	} | null;
+	nodes: AxNode[];
+	nodeCount: number;
+	/** The query hit `maxNodes`, so the node list is partial. */
+	truncated: boolean;
+}
 type Bounds = { x: number; y: number; width: number; height: number };
 type WindowListing = { windows: DesktopWindow[]; matches: DesktopWindow[]; appPids?: ReadonlySet<number> };
 
@@ -180,6 +198,7 @@ const clickKeys = ["takeover", "menu", "button", "count", "modifiers"] satisfies
 const doubleClickKeys = ["takeover", "menu", "button", "modifiers"] satisfies Array<keyof ClickOptions>;
 const dragKeys = ["takeover", "button", "modifiers", "keys"] satisfies Array<keyof DragOptions>;
 const scrollKeys = ["takeover", "dx", "dy"] satisfies Array<keyof ScrollOptions>;
+const inspectKeys = ["maxNodes"] satisfies Array<keyof InspectOptions>;
 const axKeys = ["all", "maxDepth"] satisfies Array<keyof AxOptions>;
 const observeKeys = ["silent", ...axKeys];
 const holdKeysKeys = ["duration", "takeover"] satisfies Array<keyof HoldOptions>;
@@ -1421,6 +1440,38 @@ class Win extends WindowAccess {
 			`window ${this.id}`,
 		);
 		await nativeCall(context.signal, () => this.#session.raiseWindow(this.id));
+	}
+
+	/**
+	 * One structured inspection of this window: refreshed geometry from the live
+	 * window roster plus every accessibility node the query returns, with value,
+	 * frame, and action names intact. Unlike `ax()`/`observe()` this returns data
+	 * instead of a text tree, and unlike `find()` it reports how many nodes were
+	 * seen and whether the node cap truncated them. Reads only; refs stay valid
+	 * because a query does not begin a new snapshot generation.
+	 */
+	async inspect(options?: InspectOptions): Promise<WindowInspection> {
+		strictOptions(options, inspectKeys, "inspect");
+		const { signal } = this.#getContext();
+		const limit = Math.max(1, Math.min(1_000, Math.trunc(options?.maxNodes ?? 400)));
+		const live = (await nativeCall(signal, () => this.#session.listWindows())).find(
+			candidate => candidate.id === this.id,
+		);
+		if (!live) return { window: null, nodes: [], nodeCount: 0, truncated: false };
+		const nodes = await nativeCall(signal, () => this.#session.axQuery(this.id, { limit }));
+		return {
+			window: {
+				id: live.id,
+				app: live.app,
+				title: live.title,
+				pid: live.pid,
+				bounds: { x: live.x, y: live.y, width: live.width, height: live.height },
+				focused: live.focused,
+			},
+			nodes,
+			nodeCount: nodes.length,
+			truncated: nodes.length >= limit,
+		};
 	}
 
 	ref(ref: string): ElRef {
