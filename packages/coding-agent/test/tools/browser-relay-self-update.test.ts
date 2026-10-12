@@ -94,6 +94,7 @@ function bridgeWithUpdater(): {
 	const calls: string[] = [];
 	const pending: Array<(updated: boolean) => void> = [];
 	const bridge = new RelayBridge({
+		bindingPath: null,
 		updateExtension: extensionId => {
 			calls.push(extensionId);
 			const { promise, resolve } = Promise.withResolvers<boolean>();
@@ -285,7 +286,11 @@ describe("reloading into the installed folder", () => {
 		const stamp = (ompBuild: string): RelayExtensionStamp => ({ ompVersion: VERSION, ompBuild });
 		const installed = { stamp: build ? stamp(build) : null };
 		const updateExtension = vi.fn(async () => true);
-		const bridge = new RelayBridge({ installedStamp: async () => installed.stamp, updateExtension });
+		const bridge = new RelayBridge({
+			bindingPath: null,
+			installedStamp: async () => installed.stamp,
+			updateExtension,
+		});
 		return {
 			bridge,
 			updateExtension,

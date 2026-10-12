@@ -9,7 +9,6 @@
 import type { WorkerContext } from "./messages";
 import { captureVisible } from "./worker/capture";
 import { installGifExport } from "./worker/gif";
-import { restoreRelayGroups } from "./worker/groups";
 import {
 	forgetTab,
 	installOverlayEvents,
@@ -65,7 +64,6 @@ setRelayHandlers({
 	disconnected: () => {
 		// No relay is left to name a download, so none may wait for one.
 		setDownloadNaming(false);
-		void restoreRelayGroups();
 		void unmountAll();
 	},
 });

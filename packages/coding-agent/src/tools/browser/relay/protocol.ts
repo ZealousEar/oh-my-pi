@@ -1,7 +1,67 @@
 /**
- * Wire protocol between the relay server and the Chrome extension: JSON messages over its link. The relay drives the
- * extension with numbered RPCs; the extension pushes tab lifecycle and `chrome.debugger` events as they happen.
+ * Wire protocol between the relay server and the Chrome extension.
+ *
+ * The extension dials out to `ws://127.0.0.1:<port>/ext` and exchanges JSON
+ * messages. The relay drives the extension with numbered RPCs; the extension
+ * pushes tab lifecycle and `chrome.debugger` events as they happen.
+ *
+ * Tab identity: every tab the relay CREATES carries an extension-minted per-tab UUID (`ompMarker`, kept in
+ * `chrome.storage.session` so it dies with the Chrome run, exactly like tab ids). Markers — never the group title —
+ * identify OMP-owned tabs and the one OMP group per window. A user dragging a marked tab out of its group is a
+ * persistent opt-out (`chrome.storage.local`, keyed by marker) that survives relay restarts.
+ *
+ * Protocol identity: the relay speaks one integer protocol version, {@link RELAY_PROTOCOL_VERSION}, advertised as
+ * `OMP-Relay-Protocol` / `relayProtocol` on `/json/version` and in `Browser.getVersion.revision`. A relay whose
+ * answers carry no protocol field (stock 18.2.6 and legacy 18.1.10 builds) is protocol 1; relay consumers may
+ * refuse relays older than the protocol they require.
+ *
+ * Profile identity: one relay URL is not one Chrome cookie jar — the same unpacked extension loaded in another
+ * Chrome profile dials the same relay. Every extension install therefore has a durable `instanceId`
+ * (`chrome.storage.local`, per install per Chrome profile, verified readable before the first hello) that it reports
+ * in `hello`; the relay only becomes ready for the install recorded in its binding file
+ * (`~/.omp/browser-relay/binding.json`, read on every hello) and closes any other install with
+ * {@link RELAY_CLOSE_PROFILE_MISMATCH}. Same-OS-user tampering (rewriting the binding file or the extension's
+ * storage) is outside this protection; it is a profile selector, not a sandbox.
  */
+
+/** Protocol version this relay speaks (advertised as `OMP-Relay-Protocol` / `relayProtocol`). */
+export const RELAY_PROTOCOL_VERSION = 2;
+
+/** Websocket close code the relay sends an extension whose install is not the bound one (reason `profile-mismatch`). */
+export const RELAY_CLOSE_PROFILE_MISMATCH = 4403;
+/** Reserved close code for an unbound relay refusing a dial (reason `profile-unbound`); the relay currently keeps unbound sockets open instead. */
+export const RELAY_CLOSE_PROFILE_UNBOUND = 4401;
+
+/** Short public identifier of an install id: sha256 hex prefix, never the id itself. */
+export function installFingerprint(installId: string): string {
+	return new Bun.CryptoHasher("sha256").update(installId).digest("hex").slice(0, 12);
+}
+
+/**
+ * `Browser.getVersion.revision` a protocol-2 relay answers over a CDP
+ * connection: `omp-relay/2;binding=<state>;fp=<fingerprint>`. Chrome's own
+ * value is a source revision string, so no other CDP client is affected.
+ */
+export function relayRevision(bindingState: string, installId: string | undefined): string {
+	return `omp-relay/${RELAY_PROTOCOL_VERSION};binding=${bindingState};fp=${installId ? installFingerprint(installId) : ""}`;
+}
+
+/** Parsed `Browser.getVersion.revision` of a relay. */
+export interface RelayRevision {
+	protocol: number;
+	/** Binding state the relay reported (`bound` when it is ready for the install it serves). */
+	binding: string;
+	/** Fingerprint of the install the connection is served by; empty when none. */
+	fingerprint: string;
+}
+
+/** Parse a relay revision; null when it is not one (stock/legacy relay or Chrome itself). */
+export function parseRelayRevision(revision: unknown): RelayRevision | null {
+	if (typeof revision !== "string") return null;
+	const match = /^omp-relay\/(\d+)(?:;binding=([^;]*))?(?:;fp=([^;]*))?$/.exec(revision);
+	if (!match) return null;
+	return { protocol: Number(match[1]), binding: match[2] ?? "", fingerprint: match[3] ?? "" };
+}
 
 /** Minimal view of a Chrome tab shared between extension and relay; pinned tabs are never grouped (Chrome would unpin). */
 export interface TabSnapshot {
@@ -18,6 +78,10 @@ export interface TabSnapshot {
 	openerTabId?: number;
 	/** Chrome's load state (`loading`, `complete`, `unloaded`); absent from older extensions. */
 	status?: string;
+	/** Extension-minted UUID for a tab the relay created; absent on user tabs. */
+	ompMarker?: string;
+	/** The user pulled this marked tab out of the OMP group; never re-group it. */
+	optOut?: boolean;
 }
 
 /**
@@ -74,7 +138,7 @@ export type RelayRpcRequest =
 	| { op: "attach"; tabId: number; clearForeignFrames?: boolean }
 	| { op: "detach"; tabId: number }
 	| ({ op: "send"; clearForeignFrames?: boolean } & CdpMessage)
-	/** `active: false` opens the tab without selecting it; absent keeps Chrome's default (selected). */
+	/** `active: false` opens the tab without selecting it (CDP `Target.createTarget` `background`); absent keeps Chrome's default (selected). The created tab is marked. */
 	| { op: "createTab"; url: string; active?: boolean }
 	| { op: "removeTab"; tabId: number }
 	| { op: "activateTab"; tabId: number }
@@ -83,9 +147,13 @@ export type RelayRpcRequest =
 	 * extensions' pages); answers `{ tab: TabSnapshot }` once the tab finished loading, or after `timeoutMs` as it is.
 	 */
 	| { op: "navigateTab"; tabId: number; action: TabNavigation; url?: string; timeoutMs: number }
-	/** Add tabs to the per-window omp group (created/reused by title), remembering prior membership. */
+	/**
+	 * Add tabs to the window's single OMP group (found through marked members
+	 * or the stored group id, never by title; duplicates are merged). Marked
+	 * tabs that opted out and pinned tabs are skipped.
+	 */
 	| { op: "group"; tabIds: number[]; title: string; color: string }
-	/** Return tabs to their pre-omp group (or ungroup); no-op for tabs the relay never grouped. */
+	/** Return adopted (unmarked) tabs to their pre-omp group (or ungroup); no-op for tabs the relay never grouped. */
 	| { op: "ungroup"; tabIds: number[] }
 	/** Let the site of `url` start several downloads without Chrome's prompt; answers an {@link AutomaticDownloadsSetting}. */
 	| { op: "allowDownloads"; url: string }
@@ -188,7 +256,16 @@ interface RequestResult {
 	error?: string;
 }
 
-/** Messages sent relay → extension. `reload` (`chrome.runtime.reload()`) follows a rewrite of its files. */
+/** Reply to the `group` RPC. */
+export interface GroupRpcResult {
+	/** tabId → groupId for every tab that ended up grouped. */
+	grouped: Record<string, number>;
+}
+
+/**
+ * Messages sent relay → extension. `reload` asks the extension to run `chrome.runtime.reload()`, which
+ * re-reads its files from disk; the relay sends it only after rewriting them (extension self-update).
+ */
 export type RelayToExtMessage =
 	| ({ t: "rpc"; id: number } & RelayRpcRequest)
 	| { t: "reload" }
@@ -310,9 +387,16 @@ export type ExtToRelayMessage =
 			attachedTabIds: number[];
 			/** Present when snapshots include Chrome's discarded state. */
 			discardedTabsProtocol?: number;
-			/** Stable per-install browser identity namespacing its tabs; older extensions share one latest-wins instance. */
+			/**
+			 * Durable per-install browser identity (`chrome.storage.local`); the relay namespaces tabs by it, keys its
+			 * browser instances by it, and binds to exactly one.
+			 */
 			instanceId?: string;
-			/** Identity of this browser run, embedded in target ids since Chrome reuses tab ids. */
+			/**
+			 * Identity of this browser run (`chrome.storage.session`), new after a browser restart, when Chrome
+			 * reuses tab ids: target ids embed it, so an old target id never names a new tab. It also scopes
+			 * durable relay tab records (`OMP-Browser-Generation`). Absent on older extensions.
+			 */
 			browserSession?: string;
 			/** The running script's {@link stampRelayExtensionScript} stamp. */
 			ompVersion?: string;

@@ -149,6 +149,7 @@ async function launchRelayFixture(
 	const hello = Promise.withResolvers<void>();
 	const server = startRelayServer({
 		port: 0,
+		bindingPath: null,
 		group: false,
 		log(message, data) {
 			if (message === "extension connected") hello.resolve();
