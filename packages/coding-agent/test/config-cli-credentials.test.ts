@@ -1,8 +1,18 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { all, lookup } from "@oh-my-pi/pi-coding-agent/config/registry";
 import { getSettingDef } from "@oh-my-pi/pi-coding-agent/config/settings-defs";
 import { createSettingsHost } from "../src/config/settings-ui";
+import { restoreEnvValue } from "./helpers/settings-test-state";
 import { runConfig, runConfigJson, useTempAgentDir } from "./helpers/ucodingagen22";
+
+// An omp channel launcher exports a shared-secrets overlay; a persisted `config set` of a
+// credential must land in the temp agent dir, never in the user's shared overlay.
+let sharedSecretsFile: string | undefined;
+beforeEach(() => {
+	sharedSecretsFile = process.env.OMP_SHARED_SECRETS_FILE;
+	restoreEnvValue("OMP_SHARED_SECRETS_FILE", undefined);
+});
+afterEach(() => restoreEnvValue("OMP_SHARED_SECRETS_FILE", sharedSecretsFile));
 
 describe("credential settings", () => {
 	it("classifies credentials through one marker shared by the CLI and the settings panel", () => {
