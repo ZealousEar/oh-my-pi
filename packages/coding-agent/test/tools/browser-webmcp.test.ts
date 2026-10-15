@@ -16,7 +16,7 @@ import {
 import type { Page } from "puppeteer-core";
 import { rejectionOf } from "../helpers/rejection";
 import { chromiumHost } from "../helpers/Ucodingagen3";
-import { grantBrowserFixtureScope } from "./browser-scope";
+import { grantBrowserFixtureScope, loopbackOrigins } from "./browser-scope";
 import { chromiumAvailable } from "./chromium-probe";
 
 const chromium = await chromiumAvailable();
@@ -62,7 +62,11 @@ function serve(body: string | ((path: string) => string), hostname = "localhost"
 				headers: { "content-type": "text/html" },
 			}),
 	});
-	return { at: (path = "/") => `http://${hostname}:${server.port}${path}`, [Symbol.dispose]: () => server.stop(true) };
+	return {
+		at: (path = "/") => `http://${hostname}:${server.port}${path}`,
+		port: server.port,
+		[Symbol.dispose]: () => server.stop(true),
+	};
 }
 
 function registration(name: string, execute: string, schema = '{ type: "object" }') {
@@ -225,6 +229,8 @@ describe.skipIf(!chromium)("browser WebMCP helpers", () => {
 			window.surface = context.constructor.name;
 			${registration("page_title", "() => ({ title: document.title })")};
 		</script>`);
+			// Same-site iframe on another loopback port: grant both origins (both spellings) for the open's gate.
+			grantBrowserFixtureScope(host.session, [...loopbackOrigins(parent.port), ...loopbackOrigins(child.port)]);
 			await tab.open(parent.at(), { timeout: 10 });
 			expect(await evalPage("window.surface")).toBe("ModelContext");
 			expect((await list()).tools.map(tool => tool.name)).toEqual(["page_title"]);
