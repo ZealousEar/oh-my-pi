@@ -13,6 +13,7 @@ import {
 	getAgentDir,
 	getLogPath,
 	getProjectDir,
+	IS_OMPD_CHANNEL,
 	normalizePathForComparison,
 	setProjectDir,
 	VERSION,
@@ -303,8 +304,11 @@ async function checkForNewVersion(currentVersion: string): Promise<string | unde
 		if (isSourceCheckout() || (await managedInstallName(process.execPath))) return;
 		const channel = cfgUpdateChannel.get(settings);
 		// Naming the running version lets the build service prepare the patch `omp update` will use.
+		// The ompd fork build is pinned at its upstream base version and never
+		// self-updates: compare against the newest upstream release so the banner
+		// says when `ompd update` has something to rebase onto.
 		let version: string;
-		if (isCompiledBinary()) {
+		if (isCompiledBinary() && !IS_OMPD_CHANNEL) {
 			const { fetchBuild } = require("./cli/build-service") as typeof BuildService;
 			({ version } = await fetchBuild({ channel }, { timeoutMs: 5_000, fromVersion: currentVersion }));
 		} else {
