@@ -3083,9 +3083,13 @@ describe("display hold follows the agent turn", () => {
 		const snapshots: ComputerSessionSnapshot[] = [];
 		const releases: number[] = [];
 		const session = toolSession({}, { getEvalKernelOwnerId: () => owner });
+		const focusedWindowCode = renderComputerCall([{ method: "focusedWindow", args: [] }]);
 		const prelude = createComputerPrelude(session, () => ({
 			...IDLE_CONTROLLER,
-			async run(_code, _timeoutMs, runSnapshot) {
+			async run(code, _timeoutMs, runSnapshot) {
+				if (code === focusedWindowCode) {
+					return { displays: [], returnValue: { id: "42", app: "Code", title: "Editor" }, screenshots: [] };
+				}
 				snapshots.push(runSnapshot);
 				return { displays: [], returnValue: undefined, screenshots: [] };
 			},
