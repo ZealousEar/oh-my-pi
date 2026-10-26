@@ -55,7 +55,14 @@ import { BlockAccumulator, type SpeechEnhancer } from "./speech-enhancer";
 import { createStreamingPlayer, DUCK_GAIN } from "./streaming-player";
 import { type TtsStreamHandle, ttsClient } from "./tts-client";
 
-import { cfgSpeechCloud, cfgSpeechEnabled, cfgSpeechEnhanced, cfgSpeechSpeed, cfgSpeechVoice } from "./settings";
+import {
+	cfgSpeechCloud,
+	cfgSpeechEnabled,
+	cfgSpeechEnhanced,
+	cfgSpeechSpeed,
+	cfgSpeechVoice,
+	speechSettingVoice,
+} from "./settings";
 
 /** Quiet time on the delta stream before the buffered partial is spoken. */
 const IDLE_FLUSH_MS = 1000;
@@ -453,6 +460,7 @@ export class Vocalizer {
 						resolveApiKey: model => source.registry.resolver(model, source.getSessionId?.()),
 						localVoice: voice,
 						localSpeed: speed,
+						cloudVoice: model => speechSettingVoice(model, sessionSettings),
 						onPermanentFailure: model =>
 							this.#cloudCooldowns.set(`${model.provider}/${model.id}`, Date.now() + CLOUD_FAILURE_COOLDOWN_MS),
 						signal: abort.signal,

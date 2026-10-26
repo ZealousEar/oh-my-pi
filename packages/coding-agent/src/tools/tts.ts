@@ -5,7 +5,14 @@ import { type } from "@oh-my-pi/omptype";
 import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
 import type { Model } from "@oh-my-pi/pi-ai";
 import { MissingApiKeyError, ProviderHttpError } from "@oh-my-pi/pi-ai/error";
-import { DEFAULT_XAI_VOICE_ID, speechModelSupportsFormat, synthesizeSpeech } from "@oh-my-pi/pi-ai/speech";
+import {
+	DEFAULT_XAI_VOICE_ID,
+	ELEVENLABS_MAX_TEXT_LENGTH,
+	isSpeechApi,
+	type SpeechApi,
+	speechModelSupportsFormat,
+	synthesizeSpeech,
+} from "@oh-my-pi/pi-ai/speech";
 import { prompt } from "@oh-my-pi/pi-utils";
 import { assertNotHeldOpen } from "@oh-my-pi/pi-utils/held-file";
 import { cfgOffline } from "../config/auxiliary-model-policy";
@@ -16,7 +23,7 @@ import { settings, type Settings } from "../config/settings";
 import type { CustomTool } from "../extensibility/custom-tools/types";
 import ttsDescription from "../prompts/tools/tts.md" with { type: "text" };
 import { DEFAULT_TTS_VOICE, TTS_LOCAL_VOICES } from "../tts/models";
-import { cfgTtsLocalSpeed, cfgTtsLocalVoice } from "../tts/settings";
+import { cfgTtsLocalSpeed, cfgTtsLocalVoice, speechSettingVoice } from "../tts/settings";
 import { ttsClient } from "../tts/tts-client";
 import { encodeWav } from "../tts/wav";
 import { formatPathRelativeToCwd, resolveToCwd } from "./path-utils";
@@ -50,7 +57,7 @@ interface TtsToolDetails {
 	bytes: number;
 	voiceId: string;
 	codec: TtsCodec;
-	backend: "local-inference" | "xai-tts" | "openai-speech";
+	backend: "local-inference" | SpeechApi;
 }
 
 /** Resolve speech candidates while preserving every explicitly configured slot. */
@@ -157,12 +164,13 @@ export const ttsTool: CustomTool<typeof ttsSchema, TtsToolDetails> = {
 		const synthesizeCloud = async (model: Model, modelCodec: TtsCodec): Promise<TtsResult> => {
 			const cloudPath = modelCodec === codec ? outputPath : resolveCodecPath(outputPath, modelCodec);
 			const xai = model.api === "xai-tts";
+			const voice = params.voice_id ?? speechSettingVoice(model, settingsInstance);
 			const result = await synthesizeSpeech(
 				model,
 				{
 					text: params.text,
 					format: modelCodec,
-					...(params.voice_id !== undefined ? { voice: params.voice_id } : {}),
+					...(voice !== undefined ? { voice } : {}),
 					...(params.language !== undefined ? { language: params.language } : {}),
 					...(xai && params.sample_rate !== undefined ? { sampleRate: params.sample_rate } : {}),
 					...(xai && params.bit_rate !== undefined ? { bitRate: params.bit_rate } : {}),
@@ -170,7 +178,7 @@ export const ttsTool: CustomTool<typeof ttsSchema, TtsToolDetails> = {
 				{ apiKey: ctx.modelRegistry.resolver(model, ctx.sessionManager.getSessionId()), fetch: ctx.fetch, signal },
 			);
 			await writeAudio(cloudPath, result.audio);
-			const voiceId = params.voice_id ?? model.voice ?? (xai ? DEFAULT_XAI_VOICE_ID : "default");
+			const voiceId = voice ?? model.voice ?? (xai ? DEFAULT_XAI_VOICE_ID : "default");
 			const upper = modelCodec.toUpperCase();
 			const note =
 				modelCodec !== codec
@@ -182,7 +190,7 @@ export const ttsTool: CustomTool<typeof ttsSchema, TtsToolDetails> = {
 					bytes: result.audio.length,
 					voiceId,
 					codec: modelCodec,
-					backend: xai ? "xai-tts" : "openai-speech",
+					backend: model.api as SpeechApi,
 				},
 			);
 		};
@@ -199,8 +207,10 @@ export const ttsTool: CustomTool<typeof ttsSchema, TtsToolDetails> = {
 			}
 			try {
 				if (model.api === "local-inference") return await synthesizeLocal(model);
-				if (model.api !== "xai-tts" && model.api !== "openai-speech") {
-					throw new Error(`Unsupported speech model API: ${model.api}`);
+				if (!isSpeechApi(model.api)) throw new Error(`Unsupported speech model API: ${model.api}`);
+				if (model.api === "elevenlabs-tts" && params.text.length > ELEVENLABS_MAX_TEXT_LENGTH) {
+					failures.push(`${label}: text exceeds the ${ELEVENLABS_MAX_TEXT_LENGTH.toLocaleString("en-US")}-character limit`);
+					continue;
 				}
 				const modelCodec = resolveCloudCodec(model, codec);
 				if (!modelCodec) {

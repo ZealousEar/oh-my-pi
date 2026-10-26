@@ -25,6 +25,8 @@ export interface CloudSpeechStreamOptions {
 	/** Voice and speed for a local candidate. */
 	localVoice: string;
 	localSpeed: number;
+	/** Voice for a cloud model that has none configured; `undefined` keeps the transport default. */
+	cloudVoice?(model: Model<Api>): string | undefined;
 	/** A cloud model failed in a way that retrying cannot fix without a configuration change. */
 	onPermanentFailure(model: Model<Api>): void;
 	signal: AbortSignal;
@@ -73,9 +75,10 @@ export function createCloudSpeechStream(options: CloudSpeechStreamOptions): TtsS
 			if (!audio) throw new Error("local synthesis returned no audio");
 			return audio;
 		}
+		const voice = options.cloudVoice?.(model);
 		const { audio } = await synthesizeSpeech(
 			model,
-			{ text, format: "wav" },
+			{ text, format: "wav", ...(voice !== undefined ? { voice } : {}) },
 			{ apiKey: options.resolveApiKey(model), signal },
 		);
 		try {
