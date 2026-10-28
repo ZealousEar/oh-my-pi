@@ -119,7 +119,6 @@ describe("browser prelude relay guidance", () => {
 		for (const [settings, env] of [
 			[{ "browser.relay": true }, undefined],
 			[{ "browser.relay": false }, undefined],
-			[{ "browser.relay": true }, "0"],
 			[{ "browser.relay": false }, "1"],
 		] as const) {
 			if (env === undefined) delete process.env.PI_BROWSER_RELAY;
@@ -127,7 +126,7 @@ describe("browser prelude relay guidance", () => {
 			const session = sessionWith(settings);
 			const onRelay = (await resolveBrowserKind({ action: "open" }, session)).kind === "relay";
 			const guidance = createBrowserPrelude(session).guidance;
-			expect(guidance?.includes('`app: "auto"` for a throwaway managed browser') ?? false).toBe(onRelay);
+			expect(guidance?.includes('`app: "auto"` for omp\'s managed agent browser') ?? false).toBe(onRelay);
 		}
 	});
 

@@ -2438,7 +2438,11 @@ describe("expanded computer APIs", () => {
 				try { await next(); } catch {}
 			}
 			return 1;`;
-		const reads = native.capabilityReads;
+		// Counted from the Escape: the focused-window authorization run before the script reads them once.
+		let reads = -1;
+		native.onEscape = () => {
+			reads = native.capabilityReads;
+		};
 		await expect(prelude.invoke({ action: "run", code }, context)).rejects.toThrow(ESCAPE_STOPPED_MESSAGE);
 		expect(native.clickCount).toBe(0);
 		expect(native.operations).toEqual([]);
