@@ -210,6 +210,8 @@ async function seedChromeForTesting(dir: TempDir, platform: BrowserPlatform) {
 		XDG_CACHE_HOME: dir.join("cache"),
 		XDG_DATA_HOME: dir.join("data"),
 		XDG_STATE_HOME: dir.join("state"),
+		// Pin the seeded build: unpinned, the probe resolves the current Stable over the network.
+		PUPPETEER_CHROME_VERSION: PUPPETEER_REVISIONS.chrome,
 	};
 	for (const xdg of [env.XDG_CACHE_HOME, env.XDG_DATA_HOME, env.XDG_STATE_HOME]) {
 		fs.mkdirSync(path.join(xdg, APP_NAME), { recursive: true });
