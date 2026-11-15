@@ -93,7 +93,12 @@ describe("browser open options CDP helpers", () => {
 		const vp = { width: 800, height: 600 };
 		const insecure = buildHeadlessLaunchArgs(vp, { insecure: true });
 		expect(insecure).toEqual(
-			expect.arrayContaining(["--hide-scrollbars", "--ignore-certificate-errors", "--allow-file-access-from-files"]),
+			expect.arrayContaining([
+				"--hide-scrollbars",
+				"--enable-features=WebMCP,WebMCPTesting,DevToolsWebMCPSupport",
+				"--ignore-certificate-errors",
+				"--allow-file-access-from-files",
+			]),
 		);
 		const plain = buildHeadlessLaunchArgs(vp);
 		expect(plain).toContain("--allow-file-access-from-files");

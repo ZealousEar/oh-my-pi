@@ -205,9 +205,9 @@ async function attachPage(
 	return sessionId;
 }
 
-/** The page target id of `tabId` in `instanceId`'s browser. */
-function pageId(tabId: number, instanceId = "anon"): string {
-	return `PAGE${instanceCode(instanceId)}.${tabId}`;
+/** The page target id of `tabId` in the fixture install's browser. */
+function pageId(tabId: number): string {
+	return `PAGE${ANON}.${tabId}`;
 }
 
 /** Emulate the omp tab worker adopting a tab: connect claiming it (`/cdp?claim=`), then attach to its page. */
@@ -1871,7 +1871,7 @@ describe("RelayBridge front app on a window omp's input opens", () => {
 
 	it("still forwards omp's input when reading the front app throws, and stops reading it", async () => {
 		let reads = 0;
-		const bridge = new RelayBridge();
+		const bridge = bridgeWith();
 		bridge.keepFrontAppWith(() => {
 			reads++;
 			throw new Error("macOSFrontApp is missing from this native addon");

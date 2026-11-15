@@ -1736,6 +1736,7 @@ export class SessionMaintenance {
 					case "handoff":
 						return compactMode?.name === "handoff" || handoffForReader;
 					case "shake":
+					case "semantic-shake":
 						return false;
 				}
 			};

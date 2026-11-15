@@ -26,7 +26,10 @@ import type {
 	AsyncJobDetails,
 	AsyncJobFilter,
 	AsyncJobManagerApi,
+	AsyncJobNoticePolicy,
+	AsyncJobNoticeSink,
 	AsyncJobProcess,
+	AsyncJobReapResult,
 	AsyncJobRegisterOptions,
 	AsyncJobRun,
 	AsyncJobType,
@@ -329,6 +332,41 @@ export class RemoteAsyncJobManager
 				sink(jobId, text, job ? this.#row(job) : undefined),
 			),
 		);
+	}
+
+	registerNoticeSink(ownerId: string, sink: AsyncJobNoticeSink, policy: AsyncJobNoticePolicy): () => void {
+		return localUnsubscribe(
+			this.#remote.callSync(
+				"registerNoticeSink",
+				ownerId,
+				(jobId, text, job) => sink(jobId, text, this.#row(job)),
+				policy,
+			),
+		);
+	}
+
+	waitForOwnerJobs(ownerId: string, options?: { timeoutMs?: number; excludeSuppressed?: boolean }): Promise<boolean> {
+		return this.#remote.call("waitForOwnerJobs", ownerId, options);
+	}
+
+	cancelAndReapOwnerJobs(ownerId: string, deadlineAt: number): Promise<AsyncJobReapResult> {
+		return this.#remote.call("cancelAndReapOwnerJobs", ownerId, deadlineAt);
+	}
+
+	drainDeliveries(options?: { timeoutMs?: number; filter?: AsyncJobFilter }): Promise<boolean> {
+		return this.#remote.call("drainDeliveries", options);
+	}
+
+	isDeliverySuppressed(jobId: string): boolean {
+		return this.#remote.callSync("isDeliverySuppressed", jobId);
+	}
+
+	isDeliveryPending(jobId: string): boolean {
+		return this.#remote.callSync("isDeliveryPending", jobId);
+	}
+
+	isDeliverySuperseded(jobId: string): boolean {
+		return this.#remote.callSync("isDeliverySuperseded", jobId);
 	}
 
 	/** One main `whenSettled` call per job id while it is pending; resolves (never rejects) on settle or link loss. */
