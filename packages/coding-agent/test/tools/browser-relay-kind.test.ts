@@ -1,7 +1,7 @@
 import { discoverRelayEndpoints } from "../../src/tools/browser/relay/discovery";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { createBrowserPrelude, resolveBrowserKind, resolveRelayKind } from "@oh-my-pi/pi-coding-agent/tools/browser";
+import { createBrowserPrelude, RELAY_DISABLED_MESSAGE, resolveBrowserKind, resolveRelayKind } from "@oh-my-pi/pi-coding-agent/tools/browser";
 import { acquireBrowser, type BrowserKindTag, releaseBrowser } from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
 import type { RelayKind } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/kind";
 import { DISCARDED_TABS_PROTOCOL_VERSION } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/protocol";
@@ -221,9 +221,10 @@ describe("resolveBrowserKind in a subagent", () => {
 		expect((await resolveBrowserKind({ action: "open", app: "relay" }, session, pane)).kind).toBe("relay");
 		expect((await resolveBrowserKind({ action: "open", app: "tern" }, session, pane)).kind).toBe("tern");
 		expect((await resolveBrowserKind({ action: "open", target: "docs" }, session, pane)).kind).toBe("tern");
-		expect(
-			(await resolveBrowserKind({ action: "open", app: "relay" }, session, { ...pane, PI_BROWSER_RELAY: "0" })).kind,
-		).toBe("headless");
+		// The fork fails closed: a killed relay never re-points an explicit relay open at another profile.
+		await expect(resolveBrowserKind({ action: "open", app: "relay" }, session, { ...pane, PI_BROWSER_RELAY: "0" })).rejects.toThrow(
+			RELAY_DISABLED_MESSAGE,
+		);
 	});
 
 	it("gets no relay guidance, since its open without app stays out of the user's Chrome", () => {

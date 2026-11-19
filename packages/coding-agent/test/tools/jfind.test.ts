@@ -397,14 +397,16 @@ describe("jfind cascade", () => {
 		const text = firstText(result);
 		expect(text).toStartWith('find unavailable for "token refresh"');
 		expect(text).not.toContain("no hits");
-		expect(result.details?.lexicalFallback).toEqual([
+		expect(details.lexicalFallback).toEqual([
 			{ rel: "auth.ts", line: 1, snippet: "export function refreshToken() { return 1; }" },
 		]);
 		expect(text).toContain("unranked literal keyword matches (not semantically judged):");
 		expect(text).toContain("auth.ts:1");
 
 		// 51 matching lines across two files fill the 20-row cap, and both files contribute.
-		const fallback = (await search(crowded)).details?.lexicalFallback ?? [];
+		const crowdedDetails = (await search(crowded)).details;
+		if (crowdedDetails?.mode !== "cascade") throw new Error("expected cascade details");
+		const fallback = crowdedDetails.lexicalFallback ?? [];
 		expect(fallback).toHaveLength(20);
 		expect(new Set(fallback.map(match => match.rel))).toEqual(new Set(["dense.ts", "sparse.ts"]));
 	});
@@ -628,8 +630,10 @@ describe("jfind cascade", () => {
 			query: "token refresh",
 			grep_keywords: [],
 		});
-		expect(result.details?.timeout).toEqual({ verified: 0, passages: 0 });
-		expect(result.details?.lexicalFallback).toEqual([
+		const details = result.details;
+		if (details?.mode !== "cascade") throw new Error("expected cascade details");
+		expect(details.timeout).toEqual({ verified: 0, passages: 0 });
+		expect(details.lexicalFallback).toEqual([
 			{ rel: "a.ts", line: 1, snippet: "export function refreshToken() { return 1; }" },
 		]);
 		const text = firstText(result);

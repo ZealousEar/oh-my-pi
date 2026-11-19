@@ -35,7 +35,7 @@ import {
 	ShellDeadline,
 	shellBuiltins,
 } from "@oh-my-pi/pi-natives";
-import { $which, isEnoent, logger, prompt, spillUrl } from "@oh-my-pi/pi-utils";
+import { $which, isEnoent, logger, prompt, spillUrl, spillUrlIds } from "@oh-my-pi/pi-utils";
 import { $env } from "@oh-my-pi/pi-utils/env";
 import {
 	compileNotifyPattern,
@@ -2156,7 +2156,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		const earlier = earlierCalls(ctx, signal, pty === true ? everyCall : OBSERVED_BY.exec);
 		if (earlier) await earlier;
 		// A recovery read of a pruned original must never be pruned again.
-		const recoveryRead = rawCommand.includes("artifact://");
+		const recoveryRead = spillUrlIds(rawCommand).length > 0;
 
 		// Extract a leading `cd <path> && ...` / `cd <path>; ...` into the working
 		// directory. The scanner captures only a single path token and defers to the
