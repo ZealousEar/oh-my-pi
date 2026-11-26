@@ -20,6 +20,10 @@ class RelayBridge extends RelayBridgeImpl {
 	}
 }
 
+function bridgeWith(opts: { group?: { title: string; color: string } } = {}): RelayBridge {
+	return new RelayBridge(opts);
+}
+
 /** Same derivation as the bridge: target ids embed this per-instance code. */
 function instanceCode(instanceId: string): string {
 	return createHash("sha256").update(instanceId).digest("base64url").slice(0, 8);
@@ -205,9 +209,9 @@ async function attachPage(
 	return sessionId;
 }
 
-/** The page target id of `tabId` in the fixture install's browser. */
-function pageId(tabId: number): string {
-	return `PAGE${ANON}.${tabId}`;
+/** The page target id of `tabId` in `instanceId`'s browser. */
+function pageId(tabId: number, instanceId = "anon"): string {
+	return `PAGE${instanceCode(instanceId)}.${tabId}`;
 }
 
 /** Emulate the omp tab worker adopting a tab: connect claiming it (`/cdp?claim=`), then attach to its page. */
