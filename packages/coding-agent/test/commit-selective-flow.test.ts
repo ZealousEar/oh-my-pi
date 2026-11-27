@@ -243,6 +243,42 @@ describe("selective commit flow", () => {
 		});
 	});
 
+	it("reports every commit as local only against its upstream, the remote default branch, or no remote", async () => {
+		const repo = await emptyRepo();
+		await repo.seed({ "notes.md": "seed\n" });
+		const session = preludeSession(repo);
+		const commit = createCommitPrelude(session);
+		const call = (parameters: object) => commit.invoke(parameters, { session, toolCallId: "test" });
+		const commitEdit = async (content: string) => {
+			await repo.edit({ "notes.md": content });
+			const { id } = type({ id: "string" }).assert((await call({ action: "draft" })).details);
+			const result = await call({ action: "commit", draft: id, subject: `docs: ${content.trim()}` });
+			const printed = result.content.map(block => (block.type === "text" ? block.text : "")).join("");
+			return { line: printed.split("\n")[1], details: result.details as { remote?: { unpushed: number | null } } };
+		};
+
+		expect((await commitEdit("no remote\n")).line).toBe(
+			"LOCAL ONLY: main is in a repository with no remote. Nothing was pushed.",
+		);
+
+		const bare = await tempDir("omp-selective-remote-");
+		await git(bare, ["init", "-q", "--bare", "-b", "main"]);
+		await repo.git("remote", "add", "origin", bare);
+		await repo.git("push", "-q", "-u", "origin", "main");
+		await repo.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+		await commitEdit("one\n");
+		const tracked = await commitEdit("two\n");
+		expect(tracked.line).toBe(
+			"LOCAL ONLY: 2 commits on main not on origin/main (upstream: origin/main). Nothing was pushed.",
+		);
+		expect(tracked.details.remote?.unpushed).toBe(2);
+
+		await repo.git("checkout", "-q", "-b", "side");
+		expect((await commitEdit("side\n")).line).toBe(
+			"LOCAL ONLY: 3 commits on side not on origin/main (upstream: none). Nothing was pushed.",
+		);
+	});
+
 	posixOnly("passes active session metadata to commit hooks", async () => {
 		const repo = await emptyRepo();
 		await repo.seed({ "sample.txt": "before\n" });

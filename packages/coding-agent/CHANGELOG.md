@@ -944,6 +944,9 @@
 
 - Removed speculative reads and shadow eval execution, along with `tools.speculativeExecution.enabled` and `tools.speculativeExecution.maxInFlight`. `task.speculativeLaunch` is unchanged.
 - Removed unused public CLI parser exports for configuration, grep, plugins, setup, shell, web search, and updates ([#20526](https://github.com/can1357/oh-my-pi/pull/20526)).
+### Changed
+
+- `commit` (eval) now prints a `LOCAL ONLY: N commits … not on <upstream>` or `PUSHED` status line after every commit and returns it under `remote`, so a commit is never mistaken for one that reached the remote; it still never pushes.
 
 ## [19.2.1] - 2026-11-25
 
