@@ -4,6 +4,10 @@ Dated configuration decisions for the fork channels (`ompd` = profile daily-fork
 
 `~/.omp/profiles/<profile>/agent/config.yml` is not in git: `launchers/install.sh` seeds it from `launchers/profile-seed/config.yml` only when it is missing. Entries therefore record its values. `fork-release` and `install.sh` never rewrite a profile `config.yml`, `models.yml` or `config/fork-overlay.yml`. The `launchers/fork/must-keep.json` probes make `fork-check` and `fork-release` fail when a new ompd stops honouring a setting listed there.
 
+## 2026-11-27: retired the 04:20 auto-push job
+
+Owner decision (Option A, 2026-11-27): `ai.omp.profile-layer-sync` is unloaded and its LaunchAgent plist removed, because it ran `git add -A`, then commit and push to the PUBLIC `ZealousEar/oh-my-pi` without the public gate. `launchers/install.sh` now removes the job instead of installing it. `omp-channels` no longer counts the unloaded job as a failure and flags it if it is loaded again. Pushes now go through `bin/code-sweep push --allow-public --yes` after a PUBLIC PUSH PREVIEW.
+
 ## 2026-11-27: unpushed-work sweep, commit status, GitHub rule
 
 Owner decisions (2026-11-27, after two "commit everything" requests left CareerMode `main` 2 commits ahead of origin):

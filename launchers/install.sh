@@ -201,14 +201,11 @@ done
 for profile in stock daily-fork dev-fork; do
 	layer_link "$LAYER/agent/models.yml" "$PROFILES/$profile/agent/models.yml"
 done
-# Daily commit + push (launchd). Reload only when the tracked plist changed or the job is absent.
-mkdir -p "$HOME/.omp/profile-layer-sync"
-plist=$HOME/Library/LaunchAgents/$SYNC_LABEL.plist
-if ! cmp -s "$LAYER/sync/$SYNC_LABEL.plist" "$plist"; then
-	launchctl bootout "gui/$(id -u)/$SYNC_LABEL" 2>/dev/null || true
-	cp "$LAYER/sync/$SYNC_LABEL.plist" "$plist"
-fi
-launchctl print "gui/$(id -u)/$SYNC_LABEL" >/dev/null 2>&1 || launchctl bootstrap "gui/$(id -u)" "$plist"
+# The daily auto commit + push job is retired (owner decision 2026-11-27): the layer pushes to a
+# PUBLIC repo, so pushes go only through `bin/code-sweep push --allow-public --yes` after a preview.
+# Remove the job if an older install left it behind.
+launchctl bootout "gui/$(id -u)/$SYNC_LABEL" 2>/dev/null || true
+rm -f "$HOME/Library/LaunchAgents/$SYNC_LABEL.plist"
 # Daily code-sweep dry-run report (launchd); never pushes. Reports in ~/.local/state/code-sweep.
 SWEEP_LABEL=ai.omp.code-sweep
 mkdir -p "$HOME/.local/state/code-sweep"

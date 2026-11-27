@@ -13,7 +13,7 @@ agent/models.yml    Featherless provider, TypeSafe jev pins, effort ceilings, Op
 config/fork-overlay.yml   PI_CONFIG_FILES overlay: layer roles (jev, deep, pr-writing, converge), fallback chains, skill sources
 CHANGELOG.md        dated config decisions: what changed, owner decision, evidence, backups
 launchers/          channel wrappers, install.sh, profile-seed (this machine's paths)
-sync/               daily commit + push (launchd ai.omp.profile-layer-sync)
+sync/               retired daily auto commit + push (ai.omp.profile-layer-sync); kept for reference, not installed
 bin/code-sweep      find unpushed work under ~/Code; gated push (gitleaks, size, secret paths); daily dry-run (launchd ai.omp.code-sweep)
 ```
 
@@ -21,9 +21,9 @@ bin/code-sweep      find unpushed work under ~/Code; gated push (gitleaks, size,
 
 - Checkout: `~/.omp/profile-layer`. Each profile entry (`~/.omp/profiles/<p>/agent/{skills,agents,rules,extensions}/<name>`, `models.yml`) is a symlink into it, so editing either side edits git.
 - `ompd`/`ompdev` load `config/fork-overlay.yml` first in `PI_CONFIG_FILES`; the launcher policy overlays load after it and win. The wrappers refuse to start if the overlay is missing.
-- `launchers/install.sh` (reached through symlinks in the launcher dir) recreates every link, prunes links to removed entries, and installs the sync job. `omp-channels` reports the layer's link health, uncommitted/unpushed counts and the last sync.
+- `launchers/install.sh` (reached through symlinks in the launcher dir) recreates every link, prunes links to removed entries, removes the retired sync job, and installs the code-sweep report job. `omp-channels` reports the layer's link health and uncommitted/unpushed counts, and flags the retired sync job if it is loaded again.
 - Config decisions go in `CHANGELOG.md`, including values set in the untracked profile `config.yml`. `launchers/fork/must-keep.json` probes guard the ones a fork update could silently undo.
-- `sync/profile-sync.sh` runs daily at 04:20: `git add -A`, a credential scan over added lines (a hit blocks the commit and is reported by `omp-channels`), commit, rebase if needed, push. Status: `~/.omp/profile-layer-sync/status.json`.
+- This branch pushes to a PUBLIC repo, so there is no automatic push. Commit as usual, then preview with `bin/code-sweep push --repo ~/.omp/profile-layer --dry-run profile/daily-fork` and push with `--allow-public --yes` only after the owner confirms the preview. (`sync/profile-sync.sh`, the old 04:20 `git add -A` + commit + push job, was retired on 2026-11-27.)
 
 ## Native free-model delegation
 

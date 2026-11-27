@@ -34,17 +34,17 @@ def check_layer(m):
     info["uncommitted"] = len([l for l in dirty.splitlines() if l.strip()])
     ahead, code = run(["git", "-C", LAYER, "rev-list", "--count", f"origin/{LAYER_BRANCH}..HEAD"])
     info["unpushed"] = int(ahead) if code == 0 and ahead.isdigit() else None
+    # The auto commit + push job is retired: pushes to the public layer repo go through code-sweep.
     out, code = run(["launchctl", "print", f"gui/{os.getuid()}/{LAYER_JOB}"])
-    info["job"] = "loaded" if code == 0 else "not loaded"
-    if code != 0: problems.append(f"daily sync job {LAYER_JOB} not loaded (re-run install.sh)")
+    info["job"] = "retired (push via code-sweep)" if code != 0 else "LOADED"
+    if code == 0: problems.append(f"retired auto-push job {LAYER_JOB} is loaded again (re-run install.sh to remove it)")
     try:
         st = json.load(open(LAYER_STATUS))
-        info["lastSync"] = f"{st.get('at')} {st.get('result')}: {st.get('message', '')}".strip()
-        if st.get("result") in ("blocked", "failed"): problems.append(f"last sync {st['result']}: {st.get('message')} (log: {os.path.dirname(LAYER_STATUS)}/sync.log)")
+        info["lastSync"] = f"{st.get('at')} {st.get('result')}: {st.get('message', '')} (job retired)".strip()
     except FileNotFoundError:
         info["lastSync"] = "never"
     except Exception as e:  # noqa: BLE001
-        problems.append(f"sync status unreadable: {e}")
+        info["lastSync"] = f"unreadable: {e}"
     return {"path": LAYER, "problems": problems, "info": info}
 
 def sha256(path):
