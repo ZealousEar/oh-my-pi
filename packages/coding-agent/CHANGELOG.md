@@ -948,6 +948,10 @@
 
 - `commit` (eval) now prints a `LOCAL ONLY: N commits … not on <upstream>` or `PUSHED` status line after every commit and returns it under `remote`, so a commit is never mistaken for one that reached the remote; it still never pushes.
 
+### Fixed
+
+- Resume hints (exit, `[Recovery]`, fork notice) under a channel launcher now print `ompd --resume <id>` (or `ompdev …`) instead of `omp --profile <name> --resume <id>`, which the launchers refuse
+
 ## [19.2.1] - 2026-11-25
 
 ### Breaking Changes

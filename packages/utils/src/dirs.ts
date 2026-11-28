@@ -32,6 +32,17 @@ export const IS_OMPD_CHANNEL: boolean = process.env.OMP_CHANNEL === "ompd";
 /** Brand shown for this process: `ompd` under the ompd launcher, else {@link APP_NAME}. */
 export const BRAND_NAME: string = IS_OMPD_CHANNEL ? "ompd" : APP_NAME;
 
+/**
+ * Channel launcher that started this process (`OMP_CHANNEL`, e.g. `ompd`) and the profile it pinned.
+ * The profile is read from `OMP_PROFILE` at module load, before `--profile` activation rewrites it, so
+ * a direct-executable run with a different `--profile` inside a channel shell does not match.
+ * Launchers refuse `--profile`, so commands for that profile must be spelled `<channel> …`.
+ */
+export const CHANNEL_LAUNCH: { readonly channel: string; readonly profile: string } | undefined =
+	process.env.OMP_CHANNEL && /^[A-Za-z0-9._-]+$/.test(process.env.OMP_CHANNEL) && process.env.OMP_PROFILE
+		? { channel: process.env.OMP_CHANNEL, profile: process.env.OMP_PROFILE }
+		: undefined;
+
 /** Public homepage that inference gateways (OpenRouter, Vercel AI Gateway) credit omp traffic to. */
 export const APP_URL: string = "https://omp.sh/";
 
