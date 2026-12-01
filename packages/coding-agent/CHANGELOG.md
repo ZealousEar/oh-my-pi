@@ -951,6 +951,8 @@
 ### Fixed
 
 - Resume hints (exit, `[Recovery]`, fork notice) under a channel launcher now print `ompd --resume <id>` (or `ompdev …`) instead of `omp --profile <name> --resume <id>`, which the launchers refuse
+- Ask forms: a long answer typed into "Other" or a one-line text field now wraps onto more rows while you type instead of running off the right edge
+- `/copy`: → now steps into a prose reply's paragraphs and list items as copyable blocks, so a turn without code, quotes or links is no longer a dead end
 
 ## [19.2.1] - 2026-11-25
 

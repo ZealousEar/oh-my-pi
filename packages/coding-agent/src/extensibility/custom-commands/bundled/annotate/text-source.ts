@@ -60,6 +60,8 @@ export interface SessionPick extends CopyPickSource {
 }
 
 function sourceKind(selection: SessionPick): TextReviewSource["kind"] {
+	// A paragraph or list item is a slice of the message.
+	if (selection.block?.kind === "text") return "message";
 	if (selection.block?.kind) return selection.block.kind;
 	switch (transcriptEntryMessage(selection.entry)?.role) {
 		case "toolResult":

@@ -15,8 +15,8 @@ export interface CopyBlock {
 	content: string;
 	/** Transcript entry that produced this block. */
 	entry: TranscriptEntry;
-	/** Markdown code/quote block, or a bash/eval tool-call command. */
-	kind?: "code" | "quote" | "command";
+	/** Markdown prose (paragraph/list item), code or quote block, or a bash/eval tool-call command. */
+	kind?: "text" | "code" | "quote" | "command";
 	/** Highlight language for the block preview. */
 	language?: string;
 	/** Set for link blocks: the URL `o` opens. `content` is the same URL. */
