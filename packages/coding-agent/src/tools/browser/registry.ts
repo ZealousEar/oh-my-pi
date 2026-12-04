@@ -1,5 +1,13 @@
 import * as path from "node:path";
-import { errorMessage, isCompiledBinary, isRecord, logger, postmortem, untilAborted, workerHostEntry } from "@oh-my-pi/pi-utils";
+import {
+	errorMessage,
+	isCompiledBinary,
+	isRecord,
+	logger,
+	postmortem,
+	untilAborted,
+	workerHostEntry,
+} from "@oh-my-pi/pi-utils";
 import type { Subprocess } from "bun";
 import type { Browser, ConnectOptions } from "puppeteer-core";
 import { ToolAbortError, ToolError } from "../tool-errors";
@@ -563,9 +571,12 @@ async function openBrowserHandle(kind: BrowserKind, opts: AcquireBrowserOptions)
 			// TEST/SDK-ONLY FALLBACK: hosts without a CLI worker entry (bun test, SDK embedding) cannot start the omp
 			// daemon. They get a process-local Chromium on a temp profile deleted on dispose; never reachable from a
 			// CLI-hosted run.
-			logger.warn("browser: process-local Chromium with a THROWAWAY profile (test/SDK host without a worker entry)", {
-				headless: kind.headless,
-			});
+			logger.warn(
+				"browser: process-local Chromium with a THROWAWAY profile (test/SDK host without a worker entry)",
+				{
+					headless: kind.headless,
+				},
+			);
 			const { browser, wsEndpoint, userDataDir } = await launchHeadlessBrowser({
 				headless: kind.headless,
 				viewport: opts.viewport,

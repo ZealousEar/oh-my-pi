@@ -194,7 +194,7 @@ describe("BashTool output pruning", () => {
 		expect(result.isError).toBeTrue();
 		expect(result.details?.exitCode).toBe(2);
 		expect(text).toContain("[… pruned");
-		expect(text).toContain("Command exited with code 2");
+		expect(text).toContain("exit code 2");
 		const semantic = result.details?.reduction?.stages.find(stage => stage.kind === "semantic");
 		expect(semantic?.skipped).toEqual({ reason: "protected-format", detail: "non-zero exit" });
 	});

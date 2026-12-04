@@ -707,10 +707,10 @@ describe("prepareCompaction retained history", () => {
 		const model: Model = { ...bundled, contextWindow: 32_768 };
 		const entries: SessionEntry[] = [];
 		for (let turn = 0; turn < 6; turn++) {
-			entries.push(createMessageEntry(createUserMessage(`turn ${turn} ${"alpha ".repeat(3_000)}`)));
-			entries.push(createMessageEntry(createAssistantMessage(`reply ${turn} ${"beta ".repeat(3_000)}`)));
+			entries.push(msg(user(`turn ${turn} ${"alpha ".repeat(3_000)}`)));
+			entries.push(msg(assistant(`reply ${turn} ${"beta ".repeat(3_000)}`)));
 		}
-		const small = { ...settings, thresholdMinContextWindow: 512_000 };
+		const small = { ...DEFAULT_COMPACTION_SETTINGS, ...settings, thresholdMinContextWindow: 512_000 };
 
 		const gated = prepareCompaction(entries, small, model);
 		if (!gated) throw new Error("Expected small-window compaction");
@@ -721,9 +721,9 @@ describe("prepareCompaction retained history", () => {
 
 		// Upstream's recovery band (#16904) already bounds the tail on any window; the gate is what
 		// resizes the summary reserve.
-		const ungated = prepareCompaction(entries, settings, model);
+		const ungated = prepareCompaction(entries, { ...DEFAULT_COMPACTION_SETTINGS, ...settings }, model);
 		if (!ungated) throw new Error("Expected compaction without the gate");
-		expect(ungated.settings.reserveTokens).toBe(settings.reserveTokens);
+		expect(ungated.settings.reserveTokens).toBe(DEFAULT_COMPACTION_SETTINGS.reserveTokens);
 	});
 });
 

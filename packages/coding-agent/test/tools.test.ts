@@ -1305,7 +1305,7 @@ describe("Coding Agent Tools", () => {
 	});
 
 	describe("bash tool", () => {
-		function autoBackgroundBash(thresholdMs: number, maxTimeout = 0) {
+		function autoBackgroundBash(thresholdMs: number, maxTimeout = 0, wallCapMs?: number) {
 			const deliveries: Array<{ jobId: string; text: string }> = [];
 			const asyncJobManager = new AsyncJobManager({
 				onJobComplete: async (jobId, text) => {
@@ -1319,6 +1319,7 @@ describe("Coding Agent Tools", () => {
 					"bash.autoBackground.enabled": true,
 					"bash.autoBackground.thresholdMs": thresholdMs,
 					"tools.maxTimeout": maxTimeout,
+					...(wallCapMs === undefined ? {} : { "tools.wallCapMs": wallCapMs }),
 				},
 				{ getSessionId: () => "test-session", asyncJobManager },
 			);
@@ -1452,12 +1453,15 @@ describe("Coding Agent Tools", () => {
 		});
 
 		it.each([
-			{ maxTimeout: 0, deadline: "no deadline" },
-			{ maxTimeout: 7, deadline: "deadline 7s total" },
+			{ maxTimeout: 0, wallCapMs: 0, deadline: "no deadline" },
+			{ maxTimeout: 7, wallCapMs: 0, deadline: "deadline 7s total" },
+			// The fork's default wall cap (tools.wallCapMs) bounds timeout: 0 when tools.maxTimeout does not.
+			{ maxTimeout: 0, wallCapMs: undefined, deadline: "deadline 3600s total" },
+			{ maxTimeout: 7, wallCapMs: 3_000, deadline: "deadline 3s total" },
 		])(
-			"preserves the steer reason and effective deadline for timeout zero with cap $maxTimeout",
-			async ({ maxTimeout, deadline }) => {
-				const { tool, asyncJobManager } = autoBackgroundBash(60_000, maxTimeout);
+			"preserves the steer reason and effective deadline for timeout zero with cap $maxTimeout and wall cap $wallCapMs",
+			async ({ maxTimeout, wallCapMs, deadline }) => {
+				const { tool, asyncJobManager } = autoBackgroundBash(60_000, maxTimeout, wallCapMs);
 				const steering = new AbortController();
 				steering.abort();
 

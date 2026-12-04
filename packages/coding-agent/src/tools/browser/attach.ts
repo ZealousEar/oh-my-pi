@@ -889,6 +889,8 @@ async function enrichPages(
 			} catch {
 				url = "";
 			}
+			// Right after attach the main frame can still report "" while the CDP target already has its URL.
+			if (!url) url = page.target().url();
 			const title = ((await abortable(signal, () => page.title().catch(() => ""))) ?? "").trim();
 			return { page, id, url, title };
 		}),

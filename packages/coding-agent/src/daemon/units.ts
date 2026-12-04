@@ -2402,7 +2402,8 @@ export class UnitTable {
 				: await UnitLog.open(unitLogDir(entry.snapshot.id), false);
 		runtime.stopRequested = false;
 		runtime.lifetimeExpired = false;
-		if (freshRun && entry.proc?.lifetimeMs !== undefined) entry.snapshot.deadlineAt = Date.now() + entry.proc.lifetimeMs;
+		if (freshRun && entry.proc?.lifetimeMs !== undefined)
+			entry.snapshot.deadlineAt = Date.now() + entry.proc.lifetimeMs;
 		entry.completion = this.#completionFor(entry.snapshot.owner);
 		// A restarted unit is live again under its identity.
 		this.#byIdentity.set(identity(entry.snapshot.kind, entry.snapshot.scope, entry.snapshot.key), entry);

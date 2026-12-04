@@ -9,7 +9,6 @@ import { originOf } from "./tab-protocol";
 
 export const DEFAULT_TAB_NAME = "main";
 
-
 /**
  * Policy tier of every allowlisted `call` helper (`tab.<method>`, frame and
  * `tab.id(n).<method>`). `read` never changes page state (observation,

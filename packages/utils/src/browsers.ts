@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { type ArchiveLimits, extractArchive } from "./ar";
 import { withFileLock } from "./file-lock";
-import { pathExists } from "./fs-error";
+import { isEnoent, pathExists } from "./fs-error";
 
 const CHROME_FOR_TESTING_BASE_URL = "https://storage.googleapis.com/chrome-for-testing-public";
 const CHROME_FOR_TESTING_VERSIONS_URL =
@@ -151,7 +151,7 @@ export async function newestInstalledBuildId(cacheDir: string, platform: Browser
 	try {
 		entries = await fsp.readdir(path.join(cacheDir, "chrome"));
 	} catch (error) {
-		if (isMissingPath(error)) return undefined;
+		if (isEnoent(error)) return undefined;
 		throw error;
 	}
 	const prefix = `${platform}-`;

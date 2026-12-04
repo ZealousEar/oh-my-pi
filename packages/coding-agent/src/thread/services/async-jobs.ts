@@ -264,7 +264,7 @@ function serveManager(
 				),
 			),
 		registerNoticeSink: (manager, ownerId, sink, policy) =>
-			cleanups.track(
+			subscriptions.track(
 				threadId,
 				manager.registerNoticeSink(ownerId, (jobId, text, job) => sink(jobId, text, toJobWire(job)), policy),
 			),

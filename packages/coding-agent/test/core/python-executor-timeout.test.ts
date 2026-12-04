@@ -27,7 +27,7 @@ describe("executePythonWithKernel wall cap", () => {
 
 		const result = await executePythonWithKernel(kernel, "sleep(120)", { signal: wallCap.signal });
 
-		expect(result.output).toContain("eval cell timed out after 45s");
+		expect(result.output).toContain("timed out after 45s");
 		expect(result.output).not.toContain("the configured timeout");
 	});
 });

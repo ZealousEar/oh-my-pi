@@ -828,7 +828,10 @@ async function runPresetsCommand(
 	if (!name) return { message: `Usage: /modelpreset ${sub} <name>`, usage: true };
 	if (sub === "save") {
 		if (!isValidModelPresetName(name)) {
-			return { message: `Invalid preset name "${name}": use a letter, then letters, digits, space, - or _`, usage: true };
+			return {
+				message: `Invalid preset name "${name}": use a letter, then letters, digits, space, - or _`,
+				usage: true,
+			};
 		}
 		saveModelPreset(settings, name);
 		return { message: modelPresetSavedMessage(settings, name), changedConfig: true };

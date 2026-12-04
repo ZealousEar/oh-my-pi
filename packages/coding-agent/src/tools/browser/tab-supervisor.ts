@@ -1,5 +1,6 @@
 import {
 	errorMessage,
+	getGlobalDaemonRuntimeDir,
 	getProjectDir,
 	getPuppeteerDir,
 	logger,
@@ -12,7 +13,7 @@ import {
 } from "@oh-my-pi/pi-utils";
 import type { Model } from "@oh-my-pi/pi-ai";
 import { resolveImageMaxEdge, resolveImageTokenization } from "@oh-my-pi/pi-catalog/compat/image-tokenization";
-import type { CDPSession, Target, Viewport } from "puppeteer-core";
+import type { Browser, CDPSession, Target, Viewport } from "puppeteer-core";
 import { callSessionTool } from "../../eval/js/tool-bridge";
 import { listenWorkerErrors, logWorkerMessage } from "../../subprocess/worker-client";
 import { TOOL_TIMEOUTS } from "../tool-timeouts";

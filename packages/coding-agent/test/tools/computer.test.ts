@@ -805,25 +805,25 @@ describe("computer prelude", () => {
 		const prelude = createComputerPrelude(
 			session,
 			() => ({
-			...IDLE_CONTROLLER,
-			async run(code, timeoutMs, runSnapshot, signal) {
-				if (code === focusedWindowCode) {
-					return { displays: [], returnValue: { id: "42", app: "Code", title: "Editor" }, screenshots: [] };
-				}
-				calls.push({ code, timeoutMs, snapshot: runSnapshot, signal });
-				return {
-					displays: [
-						{ type: "text", text: "captured" },
-						{ type: "image", data: "iVBORw==", mimeType: "image/png" },
-					],
-					returnValue: { windows: 1 },
-					screenshots: [],
-					capabilities,
-				};
-			},
-			async capabilities() {
-				return capabilities;
-			},
+				...IDLE_CONTROLLER,
+				async run(code, timeoutMs, runSnapshot, signal) {
+					if (code === focusedWindowCode) {
+						return { displays: [], returnValue: { id: "42", app: "Code", title: "Editor" }, screenshots: [] };
+					}
+					calls.push({ code, timeoutMs, snapshot: runSnapshot, signal });
+					return {
+						displays: [
+							{ type: "text", text: "captured" },
+							{ type: "image", data: "iVBORw==", mimeType: "image/png" },
+						],
+						returnValue: { windows: 1 },
+						screenshots: [],
+						capabilities,
+					};
+				},
+				async capabilities() {
+					return capabilities;
+				},
 			}),
 			{
 				detectDriver: async () => {

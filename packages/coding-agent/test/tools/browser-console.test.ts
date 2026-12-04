@@ -12,7 +12,7 @@ import {
 } from "@oh-my-pi/pi-coding-agent/tools/browser/console-capture";
 import { releaseAllTabs } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
-import { grantBrowserFixtureScope } from "./browser-scope";
+import { grantBrowserFixtureScope, loopbackOrigins } from "./browser-scope";
 import { chromiumAvailable } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
@@ -96,6 +96,7 @@ const localServer = Bun.serve({
 	},
 });
 const LOCAL_URL = `http://127.0.0.1:${localServer.port}`;
+grantBrowserFixtureScope(session, loopbackOrigins(localServer.port));
 
 async function withTab(url: string | undefined, run: () => Promise<void>): Promise<void> {
 	await invoke({ action: "open", name: "console", ...(url && { url }) });

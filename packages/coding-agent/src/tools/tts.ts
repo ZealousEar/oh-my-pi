@@ -209,7 +209,9 @@ export const ttsTool: CustomTool<typeof ttsSchema, TtsToolDetails> = {
 				if (model.api === "local-inference") return await synthesizeLocal(model);
 				if (!isSpeechApi(model.api)) throw new Error(`Unsupported speech model API: ${model.api}`);
 				if (model.api === "elevenlabs-tts" && params.text.length > ELEVENLABS_MAX_TEXT_LENGTH) {
-					failures.push(`${label}: text exceeds the ${ELEVENLABS_MAX_TEXT_LENGTH.toLocaleString("en-US")}-character limit`);
+					failures.push(
+						`${label}: text exceeds the ${ELEVENLABS_MAX_TEXT_LENGTH.toLocaleString("en-US")}-character limit`,
+					);
 					continue;
 				}
 				const modelCodec = resolveCloudCodec(model, codec);

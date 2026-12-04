@@ -392,7 +392,15 @@ export async function invokeBrowser(
 				if (parsed.fill !== undefined) options.fill = parsed.fill;
 				if (parsed.select !== undefined) options.select = parsed.select;
 				if (parsed.threshold !== undefined) options.threshold = parsed.threshold;
-				const decision = await actInTab(session, name, parsed.intent, options, timeoutMs, context.signal, context.toolCallId);
+				const decision = await actInTab(
+					session,
+					name,
+					parsed.intent,
+					options,
+					timeoutMs,
+					context.signal,
+					context.toolCallId,
+				);
 				details.value = decision;
 				return toolResult(details).text(describeActDecision(parsed.intent, decision)).done();
 			}

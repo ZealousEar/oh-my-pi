@@ -2,10 +2,7 @@ import { describe, expect, it, jest } from "bun:test";
 import { createHash } from "node:crypto";
 import { BROWSER_PAGE_PROTOCOL_TIMEOUT_MS } from "@oh-my-pi/pi-coding-agent/tools/browser/launch";
 import { closeRelayTarget } from "@oh-my-pi/pi-coding-agent/tools/browser/orphan-registry";
-import {
-	RelayBridge as RelayBridgeImpl,
-	type RelaySocket,
-} from "@oh-my-pi/pi-coding-agent/tools/browser/relay/bridge";
+import { RelayBridge as RelayBridgeImpl, type RelaySocket } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/bridge";
 import type {
 	RelayRpcRequest,
 	RelayToExtMessage,

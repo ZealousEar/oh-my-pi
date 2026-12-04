@@ -349,12 +349,12 @@ describe("shared MCP OAuth through /mcp commands", () => {
 			JSON.stringify({ mcpServers: { srv: { type: "http", url: URL, oauth: { scope: "read" } } } }, null, 2),
 		);
 		// The token endpoint restates the grant; a server that omits `scope` grants what was requested.
-		vi.spyOn(oauthFlow.MCPOAuthFlow.prototype, "login").mockImplementation(
-			async function (this: oauthFlow.MCPOAuthFlow) {
-				await this.generateAuthUrl("state", "http://127.0.0.1/callback");
-				return await this.exchangeToken("authorization-code", "state", "http://127.0.0.1/callback");
-			},
-		);
+		vi.spyOn(oauthFlow.MCPOAuthFlow.prototype, "login").mockImplementation(async function (
+			this: oauthFlow.MCPOAuthFlow,
+		) {
+			await this.generateAuthUrl("state", "http://127.0.0.1/callback");
+			return await this.exchangeToken("authorization-code", "state", "http://127.0.0.1/callback");
+		});
 		vi.spyOn(globalThis, "fetch").mockImplementation(
 			asGlobalFetch(async input => {
 				const url = String(input instanceof Request ? input.url : input);

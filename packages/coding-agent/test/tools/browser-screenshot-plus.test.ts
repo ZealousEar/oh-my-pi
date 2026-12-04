@@ -165,7 +165,9 @@ body { margin: 0; }
 		}) => Promise<void>,
 	) {
 		return withoutBackendOverrides(async () => {
-			const { tab: forTab } = browserHarness(grantBrowserFixtureScope(browserSession({}, { getActiveModel: () => model })));
+			const { tab: forTab } = browserHarness(
+				grantBrowserFixtureScope(browserSession({}, { getActiveModel: () => model })),
+			);
 			const tab = forTab(`screenshot-click-${crypto.randomUUID()}`);
 			try {
 				await tab.open(targetPage(center[0] - 20, center[1] - 20), viewport);
@@ -202,14 +204,16 @@ body { margin: 0; }
 
 	test("a 1920x1080 screenshot passes through an Eval cell at full size, with no second resize", async () => {
 		await withoutBackendOverrides(async () => {
-			const session = grantBrowserFixtureScope(browserSession(
-				{ "async.enabled": false },
-				{
-					getSessionSpawns: () => null,
-					getEvalSessionId: () => "browser-screenshot-eval",
-					getEvalPreludes: () => [prelude],
-				},
-			));
+			const session = grantBrowserFixtureScope(
+				browserSession(
+					{ "async.enabled": false },
+					{
+						getSessionSpawns: () => null,
+						getEvalSessionId: () => "browser-screenshot-eval",
+						getEvalPreludes: () => [prelude],
+					},
+				),
+			);
 			const prelude = createBrowserPrelude(session);
 			const name = `screenshot-eval-${crypto.randomUUID()}`;
 			// Eval shrinks any other cell image past 1568px and says so in a note of its own.

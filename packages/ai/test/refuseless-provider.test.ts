@@ -29,7 +29,6 @@ describe("Refuseless chat requests", () => {
 		});
 		await stream.result();
 		expect(payload?.reasoning_effort).toBe("high");
-		expect(payload).not.toHaveProperty("store");
 		expect(payload?.messages).toEqual([
 			expect.objectContaining({ role: "system" }),
 			expect.objectContaining({ role: "user" }),

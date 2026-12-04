@@ -107,13 +107,13 @@ describe("BashTool wall-clock cap", () => {
 		expect(capped.details?.timedOut).toBe(true);
 		const cappedText = textOf(capped);
 		expect(cappedText).toContain("partial");
-		expect(cappedText).toContain("Command timed out after 5 seconds");
+		expect(cappedText).toContain("timed out after 5s");
 		expect(cappedText).toContain("tools.wallCapMs=5000");
 
 		const explicit = await tool.execute("explicit-timeout", { command: "sleep 999", timeout: 2 });
 		expect(explicit.details?.timedOut).toBe(true);
 		const explicitText = textOf(explicit);
-		expect(explicitText).toContain("Command timed out after 2 seconds");
+		expect(explicitText).toContain("timed out after 2s");
 		expect(explicitText).not.toContain("tools.wallCapMs");
 	});
 });

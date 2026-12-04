@@ -117,6 +117,7 @@ describe.skipIf(!chromium)("browser WebMCP helpers", () => {
 					registration("failure", '() => { throw new Error("PAGE_SENTINEL_FAILURE"); }'),
 				)}`,
 			);
+			grantBrowserFixtureScope(host.session, loopbackOrigins(site.port));
 			await tab.open(site.at());
 			const names = ["failure", "large", "search_form", "sum"];
 			const summary = await list();
@@ -198,6 +199,7 @@ describe.skipIf(!chromium)("browser WebMCP helpers", () => {
 				hostname,
 			);
 			using parent = serve(`<iframe allow="tools" src="${child.at()}" onload="document.title = 'loaded'"></iframe>`);
+			grantBrowserFixtureScope(host.session, [...loopbackOrigins(parent.port), ...loopbackOrigins(child.port)]);
 			await tab.open(parent.at());
 			expect(await evalPage("document.title")).toBe("loaded");
 			const from = new URL(child.at()).origin;

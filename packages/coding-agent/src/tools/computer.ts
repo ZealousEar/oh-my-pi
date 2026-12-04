@@ -368,7 +368,12 @@ async function invokeComputer(
 			if (params.setValue !== undefined) options.setValue = params.setValue;
 			if (params.threshold !== undefined) options.threshold = params.threshold;
 			const call = computerCaller(session, controller, params.timeout, context);
-			const decision = await actInWindow(session, call, params.window, params.intent, options, context.signal);
+			// A mutating act step takes the same lease and focused-window authorization as a direct call.
+			const decision = await withAutomationLease(
+				session,
+				async () => actInWindow(session, call, params.window, params.intent, options, context.signal),
+				context.signal,
+			);
 			return {
 				content: [{ type: "text", text: describeActDecision(params.intent, decision) }],
 				details: { screenshots: [], value: decision } satisfies ComputerPreludeDetails,
@@ -468,8 +473,27 @@ function computerCaller(
 	return async chain => {
 		const remaining = deadline - Date.now();
 		if (remaining <= 0) throw new ToolError(`Computer act helper timed out after ${budgetMs}ms`);
-		const snapshot = buildComputerSnapshot(session, isReadOnlyComputerCall(chain));
-		const run = await controller.run(renderComputerCall(chain), remaining, snapshot, context.signal, context.context);
+		const readOnly = isReadOnlyComputerCall(chain);
+		let code = renderComputerCall(chain);
+		if (!readOnly) {
+			const expected = await authorizeDirectComputerMutation(
+				session,
+				controller,
+				{ action: "call", chain },
+				code,
+				context.toolCallId,
+				context.signal,
+			);
+			code = renderExpectedFocusGuard(code, expected);
+		}
+		const snapshot = buildComputerSnapshot(session, readOnly);
+		const run = await controller.run(
+			code,
+			Math.max(1, deadline - Date.now()),
+			snapshot,
+			context.signal,
+			context.context,
+		);
 		throwIfAborted(context.signal);
 		if (run.error) throw new ToolError(`${run.error.name}: ${run.error.message}`);
 		return run.returnValue;
