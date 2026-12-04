@@ -327,6 +327,15 @@ launch_dir=$ROOT/.dev-cwd
 for entry in "$launch_dir"/* "$launch_dir"/.[!.]* "$launch_dir"/..?*; do
 	[ -e "$entry" ] && fail "launch dir is not empty ($entry); it must contain nothing, remove the stray file" 78
 done
+# OMP_JITDUMP=1 (mirrors upstream scripts/omp): JavaScriptCore logs every JIT
+# compilation so native profilers can name JIT frames; dumps go under this
+# channel's state root. Dumps grow by megabytes per second while code compiles.
+if [ "${OMP_JITDUMP:-}" = 1 ]; then
+	BUN_JSC_useJITDump=1
+	BUN_JSC_jitDumpDirectory=$ROOT/jitdump
+	[ -d "$BUN_JSC_jitDumpDirectory" ] || mkdir -p "$BUN_JSC_jitDumpDirectory" || fail "cannot create jitdump dir: $BUN_JSC_jitDumpDirectory" 73
+	export BUN_JSC_useJITDump BUN_JSC_jitDumpDirectory
+fi
 OMP_LAUNCH_CWD=$PWD
 export OMP_LAUNCH_CWD
 cd "$launch_dir" || fail "cannot enter launch dir: $launch_dir" 73
@@ -336,7 +345,11 @@ run_bun() {
 	fi
 	exec "$BUN" "$@"
 }
-if [ -n "${PI_TIMING:-}" ]; then
-	run_bun --preload "$PRELOAD" --preload "$TIMING_PRELOAD" "$CLI" --profile="$PROFILE" "$@"
-fi
+# Plain timing measures startup without source instrumentation; only the
+# `modules`/`full` tokens add the module-timer preload (mirrors upstream scripts/omp).
+sep='[,:;+[:space:]]'
+case ",${PI_TIMING:-}," in
+	*${sep}modules${sep}* | *${sep}full${sep}*)
+		run_bun --preload "$PRELOAD" --preload "$TIMING_PRELOAD" "$CLI" --profile="$PROFILE" "$@" ;;
+esac
 run_bun --preload "$PRELOAD" "$CLI" --profile="$PROFILE" "$@"
