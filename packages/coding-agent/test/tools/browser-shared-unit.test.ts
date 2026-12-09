@@ -402,7 +402,7 @@ describe("ensureSharedBrowser", () => {
 		let holder: Bun.Subprocess<"pipe", "pipe", "ignore"> | undefined;
 
 		beforeEach(() => {
-			profile = path.join(runtimeDir, `${NAME}.profile`);
+			profile = profileDir;
 			fs.mkdirSync(profile, { recursive: true });
 			stub.launch = () => ({ state: "failed", exitCode: 21, pids: [], readyMatch: undefined });
 			stub.logs.set(`unit-${NAME}`, CHROME_OUTPUT);

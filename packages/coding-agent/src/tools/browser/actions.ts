@@ -806,7 +806,7 @@ async function openOnKind(
 	// open borrows only with `target` (otherwise omp opens its own tab); a
 	// connected open borrows unless `new_tab` asks for an owned one; reuse
 	// of a name keeps whatever that tab is. A bare adoption without URL only reads.
-	const known = existing ?? getTab(name);
+	const known = getTab(name);
 	const adopting = known
 		? known.backend === "worker" && !known.ownsPage
 		: kind.kind === "relay"

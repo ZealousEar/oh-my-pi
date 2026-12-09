@@ -7,7 +7,7 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import path from "node:path";
-import { getAgentDir, logger, prompt, Snowflake } from "@oh-my-pi/pi-utils";
+import { getAgentDir, prompt, Snowflake } from "@oh-my-pi/pi-utils";
 import { shortenPath } from "../utils/render-utils";
 import { modelKind } from "@oh-my-pi/pi-catalog/types";
 import { bucketRules } from "../capability/rule-buckets";
@@ -31,7 +31,6 @@ import type { EffectiveExtensionRoots } from "../capability/types";
 import { TtsrManager } from "../export/ttsr";
 import { cfgTtsr } from "../export/ttsr-settings";
 import type { CustomTool } from "../extensibility/custom-tools/types";
-import type { Skill } from "../extensibility/skills";
 import { sessionLocalProtocolOptions } from "../internal-urls/context";
 import { registerArtifactsDir } from "../internal-urls/registry-helpers";
 import { MCPManager } from "../mcp/manager";
