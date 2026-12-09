@@ -3,6 +3,7 @@
  * (default, minimal, compact, full, custom, no hooks, transparent) through
  * composer placements, extension statuses and live modes.
  */
+import { IS_OMPD_CHANNEL } from "@oh-my-pi/pi-utils/dirs";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createRoot, jsx, signal } from "@oh-my-pi/pi-tui";
 import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
@@ -108,7 +109,8 @@ test("the brand hides the profile when its segment opts out", () => {
 				placement: () => ({ bar: "full", gap: false, autocomplete: false }),
 			});
 			const bar = preview(undefined);
-			const brand = env.theme().symbols.icon("omp");
+			// The ompd channel marks its brand `πd`; the profile tag follows either form.
+			const brand = `${env.theme().symbols.icon("omp")}${IS_OMPD_CHANNEL ? "d" : ""}`;
 			expect(paintNode(env, bar, 40).rows.map(row => Bun.stripANSI(row).trim())).toEqual([`${brand}-work`]);
 			settings.set({ ...base, segmentOptions: { pi: { showProfile: false } } });
 			expect(paintNode(env, bar, 40).rows.map(row => Bun.stripANSI(row).trim())).toEqual([brand]);
