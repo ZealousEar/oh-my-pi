@@ -112,11 +112,20 @@ def unlock(conf: dict, paths: list, dry: bool) -> list:
     return locked
 
 
+def wrapper_target_line(exe: str) -> str:
+    """`TARGET=` line for the ompd wrapper; a path under $HOME is written through $HOME so the
+    committed wrapper carries no home path (the public push gate refuses one)."""
+    home = os.path.expanduser("~")
+    if exe.startswith(home + "/"):
+        exe = "$HOME" + exe[len(home):]
+    return f"TARGET={exe}"
+
+
 def set_wrapper_target(conf: dict, exe: str) -> None:
     path = conf["OMPD_WRAPPER"]
     with open(path) as f:
         body = f.read()
-    new, n = re.subn(r"^TARGET=.*$", f"TARGET={exe}", body, flags=re.M)
+    new, n = re.subn(r"^TARGET=.*$", lambda _: wrapper_target_line(exe), body, flags=re.M)
     if n != 1:
         fl.die(f"{path}: expected exactly one TARGET= line, found {n}")
     with open(path, "w") as f:

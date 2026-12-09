@@ -82,7 +82,10 @@ def main():
                 if f"PROFILE={ch['profile']}\n" not in body:
                     row["problems"].append(f"wrapper does not pin PROFILE={ch['profile']}")
                 if ch["kind"] == "compiled":
-                    target_ok = f"TARGET={ch['executable']}\n" in body
+                    exe = ch["executable"]
+                    home = os.path.expanduser("~")
+                    homed = "$HOME" + exe[len(home):] if exe.startswith(home + "/") else exe
+                    target_ok = f"TARGET={exe}\n" in body or f"TARGET={homed}\n" in body
                     if name == "omp":
                         target_ok = target_ok or ("TARGET=$STOCK\n" in body and "channels.json" in body)
                     if not target_ok:
