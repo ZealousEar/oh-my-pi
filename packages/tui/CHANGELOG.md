@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed Herdr desktop panes with `PI_TUI_RESIZE_IN_PLACE=0` flickering through old transcript when the pane size keeps flipping back and forth
+
 ## [19.4.9] - 2026-12-08
 
 ### Added

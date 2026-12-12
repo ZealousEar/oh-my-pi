@@ -115,6 +115,8 @@ export interface FrameWriterOptions {
 	readonly warp?: () => boolean;
 	/** Repaint in place after a resize settles instead of borrowing the alternate screen. */
 	readonly inPlaceResize?: () => boolean;
+	/** Herdr desktop forced replay: stay on the main screen and coalesce alternating sizes. */
+	readonly herdrResizeReplay?: boolean;
 	/**
 	 * Settle a resize without borrowing the alternate screen (frames wait for
 	 * the settle; the replay policy still applies). tmux: restoring the
@@ -191,6 +193,7 @@ interface Transaction {
 	shrank: boolean;
 	grew: boolean;
 	readonly inPlace: boolean;
+	storm: boolean;
 	/** Frames wait for the settle (in place, or no borrow). */
 	readonly quiet: boolean;
 	/** The viewport reached the bottom row before the resize. */
@@ -205,6 +208,10 @@ interface Transaction {
 
 /** Bytes after which a renewing host gets `CSI ? 2026 h` again (well inside tmux's one-second budget). */
 const SYNC_RENEW_BYTES = 16 * 1024;
+
+// A→B→A→B in two seconds. Wait out the observed 100–500 ms gaps plus scheduling jitter.
+const FLIP_WINDOW_MS = 2000;
+const STORM_SETTLE_MS = 750;
 
 /** See the module docs. */
 export class FrameWriter {
@@ -267,6 +274,11 @@ export class FrameWriter {
 	/** The running anchor recovery, if any. */
 	#recovery: Promise<void> = Promise.resolve();
 	#resize: Transaction | undefined;
+	/** Origin of the previous change, retained across ordinary settles to recognize a reversal. */
+	#flips?: { columns: number; rows: number; firstFlip: number; count: number };
+	/** Last ledger actually presented, not an intermediate size reported during a drag. */
+	#replayColumns = 0;
+	#replayRows = 0;
 	/** The last settled resize (a Warp echo re-runs its anchor recovery). */
 	#lastResize: Transaction | undefined;
 	#expectEcho = false;
@@ -351,6 +363,9 @@ export class FrameWriter {
 		this.#altNormalizedWidth = 0;
 		this.#altNormalizedEpoch = widthEpoch();
 		this.#stale = false;
+		this.#flips = undefined;
+		this.#replayColumns = this.#columns;
+		this.#replayRows = this.#rows;
 		this.#anchoring = false;
 		this.#pendingClear = false;
 		this.#inlineWritten = false;
@@ -481,13 +496,38 @@ export class FrameWriter {
 				shrank: false,
 				grew: false,
 				inPlace,
-				quiet: inPlace || (!this.#alt && (this.#options.resizeAvoidsAlternate?.() ?? false)),
+				storm: false,
+				quiet:
+					inPlace ||
+					this.#options.herdrResizeReplay === true ||
+					(!this.#alt && (this.#options.resizeAvoidsAlternate?.() ?? false)),
 				full,
 				top: known && !full ? this.#topLo : undefined,
 				cancel: undefined,
 			};
 		}
 		const tx = this.#resize;
+		if (this.#options.herdrResizeReplay && !tx.storm) {
+			const prev = this.#flips;
+			const now = Date.now();
+			const reversal =
+				prev && prev.columns === columns && prev.rows === rows && now - prev.firstFlip <= FLIP_WINDOW_MS;
+			const firstFlip = reversal ? prev.firstFlip : now;
+			const count = reversal ? prev.count + 1 : 1;
+			if (count === 3) {
+				// Keep one transaction open even if the storm drifts to a third size.
+				tx.storm = true;
+				this.#flips = undefined;
+				logger.warn("pi-tui: resize storm", {
+					firstFlip,
+					count,
+					from: `${before.columns}x${before.rows}`,
+					to: `${columns}x${rows}`,
+				});
+			} else {
+				this.#flips = { ...before, firstFlip, count };
+			}
+		}
 		// Rows pushed by an earlier step of this burst are not checked yet: another step makes them a guess.
 		if (this.#pushedCursor !== undefined) this.#dropPushed();
 		else if (rows < before.rows && columns === before.columns && !this.#alt) this.#pushedBy(before.rows - rows);
@@ -499,7 +539,8 @@ export class FrameWriter {
 			if (erase) this.#send(erase);
 		}
 		tx.cancel?.();
-		tx.cancel = (this.#options.schedule ?? schedule)(() => this.#settle(), this.#options.settleMs ?? 100);
+		const delay = tx.storm ? STORM_SETTLE_MS : (this.#options.settleMs ?? 100);
+		tx.cancel = (this.#options.schedule ?? schedule)(() => this.#settle(), delay);
 	}
 
 	/**
@@ -827,6 +868,10 @@ export class FrameWriter {
 		this.#write(body, park, show, lead);
 		// Acknowledged only once the sink took the bytes (a failed write threw above).
 		if (history) this.#written = history.id;
+		if (history?.kind === "replay") {
+			this.#replayColumns = width;
+			this.#replayRows = height;
+		}
 		return offered?.id;
 	}
 
@@ -1084,6 +1129,10 @@ export class FrameWriter {
 		if (!tx || !this.#started) return;
 		this.#resize = undefined;
 		this.#lastResize = tx;
+		logger.debug("pi-tui: resize settled", {
+			from: `${tx.columns}x${tx.rows}`,
+			to: `${this.#columns}x${this.#rows}`,
+		});
 		const widthChanged = tx.columns !== this.#columns;
 		const ownsGrid = this.#options.hostOwnsGrid?.() ?? false;
 		const canReplay = this.#options.canReplay?.() ?? false;
@@ -1098,18 +1147,20 @@ export class FrameWriter {
 			return;
 		}
 		let replay: "rebuild" | "append" | null = null;
-		if (!tx.inPlace && canReplay) {
+		const unchanged = tx.storm && this.#replayColumns === this.#columns && this.#replayRows === this.#rows;
+		if (!tx.inPlace && canReplay && !unchanged) {
 			if (ownsGrid) replay = "rebuild";
+			else if (tx.storm && mode !== "preserve") replay = mode;
 			else if (mode === "rebuild" && (widthChanged || (tx.shrank && this.#options.multiplexer())))
 				replay = "rebuild";
 			else if (mode === "append" && widthChanged) replay = "append";
 		}
-		if (replay === "rebuild" || (ownsGrid && !tx.inPlace)) {
+		if (replay === "rebuild" || (ownsGrid && !tx.inPlace && !unchanged)) {
 			// Fused with the next inline frame: leave the borrow, clear, replay.
 			this.#pendingClear = true;
 			this.#replayAppends = false;
 			this.#stale = false;
-			this.#options.onInvalidate?.(replay ? "replay" : "repaint", tx.full ? "resize-rebuild" : undefined);
+			this.#invalidateResize(replay !== null, tx.full);
 			return;
 		}
 		this.#replayAppends = replay === "append";
@@ -1120,6 +1171,17 @@ export class FrameWriter {
 		}
 		if (this.#alt) this.#send(this.#leaveAlt());
 		this.#recovery = this.#recover(tx);
+	}
+
+	#invalidateResize(replay: boolean, full = false): void {
+		if (replay) {
+			logger.debug("pi-tui: resize replay", {
+				cause: this.#lastResize?.storm ? "settle-after-storm" : "resize",
+				columns: this.#columns,
+				rows: this.#rows,
+			});
+		}
+		this.#options.onInvalidate?.(replay ? "replay" : "repaint", full ? "resize-rebuild" : undefined);
 	}
 
 	/**
@@ -1177,6 +1239,7 @@ export class FrameWriter {
 		if (
 			reply &&
 			tx?.grew &&
+			!tx.storm &&
 			tx.full &&
 			this.#topLo + stale < height &&
 			this.#resizeScrollback === "rebuild" &&
@@ -1187,11 +1250,10 @@ export class FrameWriter {
 			// coordinates: replay instead of trusting the pulled-down copy.
 			this.#pendingClear = true;
 			this.#replayAppends = false;
-			this.#options.onInvalidate?.("replay", "resize-rebuild");
+			this.#invalidateResize(true, true);
 			return;
 		}
-		const replay = this.#replayAppends;
-		this.#options.onInvalidate?.(replay ? "replay" : "repaint");
+		this.#invalidateResize(this.#replayAppends);
 	}
 
 	// ── output ────────────────────────────────────────────────────────────
