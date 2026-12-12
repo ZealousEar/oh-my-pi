@@ -403,3 +403,22 @@ Files:
 - packages/coding-agent/src/prompts/tools/commit-guidance.md
 - packages/coding-agent/src/prompts/tools/commit.md
 - packages/coding-agent/test/commit-selective-flow.test.ts
+
+## 4cc5e0fed7 fix(tui): bound resize replays under Herdr
+On fork/stack-19.4.9 after 137e4695a7; fixes a Herdr flicker (screen runs through old content; private wishlist).
+Under Herdr (HC_TERMINAL_ID) with PI_TUI_RESIZE_IN_PLACE=0 the resize replay stays on the main screen: the
+alternate-screen borrow toggled Herdr's scrollbar gutter, itself a one-column width change, so replays fed
+each other. Sizes alternating A→B→A→B within 2 s settle after 750 ms of quiet instead of 100 ms: at most two
+ordinary replays plus one at the final size if it changed. Debug `pi-tui: resize settled` / `resize replay`
+(cause resize | settle-after-storm), warn `pi-tui: resize storm` once per storm. Other hosts and the unset
+policy unchanged.
+Must-keep check: packages/tui/test/driver-output/driver.test.ts (Herdr storm / main-screen replay cases).
+
+Files:
+- docs/environment-variables.md
+- docs/tui-core-renderer.md
+- docs/tui-runtime-internals.md
+- packages/tui/CHANGELOG.md
+- packages/tui/src/driver/index.ts
+- packages/tui/src/driver/output/writer.ts
+- packages/tui/test/driver-output/driver.test.ts
