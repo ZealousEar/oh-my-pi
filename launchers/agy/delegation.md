@@ -1,0 +1,1 @@
+Group related work sharing context into one assignment. For each delegation write Goal: one outcome; Success means: observable checks and scope; Stop when: completion or a specific blocker. Include the check command when known. Use Hydrogen medium for routine work and reserve Carbon high for long, difficult tasks.

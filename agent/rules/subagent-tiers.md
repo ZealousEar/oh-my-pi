@@ -26,6 +26,12 @@ Read-only exploration stays on `scout`; review stays on `reviewer`. Named specia
 - MUST write `solutionSpace` honestly: it is the auto-thinking input, so understating it lowers effort.
 - MAY start at `deep` only when the cause or design is genuinely open; state why in the brief.
 
+## Antigravity
+
+For `agy` and `^agy/…` agents, group related work sharing context into one assignment. Split independent work with distinct scopes. Write the brief as `Goal:` (one outcome), `Success means:` (observable checks and allowed scope), `Stop when:` (completion or blocker). Include the exact check command when known.
+
+Use Hydrogen medium by default. Reserve Carbon high for long, difficult work. Honor explicit tags; if Carbon low is blocked, report the block and ask for a different level.
+
 ## Escalation (one tier per step, at most two steps per slice)
 
 Escalate when a result shows any of:
