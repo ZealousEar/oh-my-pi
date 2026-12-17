@@ -3,8 +3,10 @@ import { getSupportedEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
 import { isRecord, prompt } from "@oh-my-pi/pi-utils";
 import type { ModelRegistry } from "../config/model-registry";
 import { formatModelString } from "../config/model-resolver";
+import acpModelMentionDescription from "../prompts/agents/acp-model-mention.md" with { type: "text" };
 import modelMentionDescription from "../prompts/agents/model-mention.md" with { type: "text" };
 import { MODEL_SPEED_TIERS, parseModelSpeed, supportedModelSpeeds } from "../config/service-tier";
+import type { AcpModelCatalog } from "../task/acp/catalog";
 import { getBundledAgent } from "../task/agents";
 import type { AgentDefinition } from "../task/types";
 import { parseEffort } from "../thinking/levels";
@@ -37,7 +39,7 @@ export function readModelMentions(entries: readonly SessionEntry[]): ModelMentio
 	const selectors = new Set<string>();
 	for (const entry of entries) {
 		if (entry.type !== "custom" || entry.customType !== MODEL_MENTION_ENTRY_TYPE || !isRecord(entry.data)) continue;
-		const { agent, selector, name, thinkingLevel, speed } = entry.data;
+		const { agent, selector, name, thinkingLevel, speed, acp } = entry.data;
 		// Modifiers must be canonical spellings that the selector ends with.
 		const effort = typeof thinkingLevel === "string" ? parseEffort(thinkingLevel) : undefined;
 		const tier = typeof speed === "string" ? parseModelSpeed(speed) : undefined;
@@ -48,13 +50,14 @@ export function readModelMentions(entries: readonly SessionEntry[]): ModelMentio
 			typeof name !== "string" ||
 			effort !== thinkingLevel ||
 			tier !== speed ||
-			!selector.endsWith(withMentionModifiers("", { effort, speed: tier }))
+			!selector.endsWith(withMentionModifiers("", { effort, speed: tier })) ||
+			(acp !== undefined && (typeof acp !== "string" || !selector.startsWith(`${acp}/`)))
 		)
 			continue;
 		if (agents.has(agent) || selectors.has(selector)) continue;
 		agents.add(agent);
 		selectors.add(selector);
-		mentions.push({ agent, selector, name, thinkingLevel: effort, speed: tier });
+		mentions.push({ agent, selector, name, thinkingLevel: effort, speed: tier, ...(acp ? { acp } : {}) });
 	}
 	return mentions;
 }
@@ -69,6 +72,8 @@ export interface ModelMentionHost {
 	scopedModels(): ReadonlyArray<Model>;
 	/** User-authorized model agents inherited from the parent session. */
 	inheritedAgents?: readonly AgentDefinition[];
+	/** Models external ACP agents offer; a mention of one runs in that agent. */
+	acpModels?: AcpModelCatalog;
 }
 
 /** Owns branch-local pseudonyms for models explicitly tagged by the user. */
@@ -95,6 +100,8 @@ export class ModelMentionRegistry {
 		for (const mention of this.#mentions) {
 			this.#bySelector.set(mention.selector, mention);
 			this.#agents.add(mention.agent);
+			// A resumed branch needs the agent definitions back before its tags can spawn.
+			if (mention.acp) void this.#host.acpModels?.load();
 		}
 	}
 
@@ -110,10 +117,17 @@ export class ModelMentionRegistry {
 	 */
 	resolve(selector: string): ResolvedModelMention | undefined {
 		const scoped = this.#host.scopedModels();
-		const models = scoped.length > 0 ? scoped : this.#host.modelRegistry.getAvailable();
+		const acp = this.#host.acpModels;
+		const own = scoped.length > 0 ? scoped : this.#host.modelRegistry.getAvailable();
+		// The session's own models come first, so an agent named like a provider never shadows one.
+		const models = acp && acp.models.length > 0 ? [...own, ...acp.models] : own;
 		const named = (id: string) => models.find(model => formatModelString(model) === id);
+		const owner = (model: Model) => {
+			const agent = acp?.ownerOf(model)?.name;
+			return agent ? { acp: agent } : {};
+		};
 		const exact = named(selector);
-		if (exact) return { selector, name: modelMentionDisplayName(exact) };
+		if (exact) return { selector, name: modelMentionDisplayName(exact), ...owner(exact) };
 		// Peel at most one effort and one speed segment, in either order, until the rest names a model.
 		const modifiers: ModelMentionModifiers = {};
 		let base = selector;
@@ -131,7 +145,8 @@ export class ModelMentionRegistry {
 			if (!model) continue;
 			const { effort, speed } = modifiers;
 			if (effort && !getSupportedEfforts(model).includes(effort)) return undefined;
-			if (speed && !supportedModelSpeeds(model).includes(speed)) return undefined;
+			// An external agent has no speed option, whatever lineage its model id suggests.
+			if (speed && (acp?.ownerOf(model) || !supportedModelSpeeds(model).includes(speed))) return undefined;
 			// A spelling whose canonical or dispatched selector is another model's id (`:ma` beside a
 			// literal `…:max`) stays unresolved: the tag would name or run that other model.
 			const canonical = withMentionModifiers(base, modifiers);
@@ -147,6 +162,7 @@ export class ModelMentionRegistry {
 				name: modelMentionName(modelMentionDisplayName(model), modifiers),
 				...(effort ? { thinkingLevel: effort } : {}),
 				...(speed ? { speed } : {}),
+				...owner(model),
 			};
 		}
 		return undefined;
@@ -180,20 +196,40 @@ export class ModelMentionRegistry {
 			...this.#inheritedAgents,
 			...this.#mentions
 				.filter(mention => !inheritedNames.has(mention.agent))
-				.map(mention => ({
-					...task,
-					name: mention.agent,
-					description: prompt.render(modelMentionDescription, {
+				.flatMap((mention): AgentDefinition[] => {
+					const description = prompt.render(mention.acp ? acpModelMentionDescription : modelMentionDescription, {
 						name: mention.name,
 						selector: mention.selector,
 						effort: mention.thinkingLevel,
 						speed: mention.speed,
-					}),
-					model: [mentionDispatchSelector(mention)],
-					thinkingLevel: mention.thinkingLevel ?? task.thinkingLevel,
-					serviceTier: mention.speed && MODEL_SPEED_TIERS[mention.speed],
-					filePath: undefined,
-				})),
+					});
+					if (mention.acp) {
+						const agent = this.#host.acpModels?.agent(mention.acp);
+						if (!agent?.acp) return [];
+						const suffix = withMentionModifiers("", { effort: mention.thinkingLevel });
+						const model = mention.selector.slice(mention.acp.length + 1, mention.selector.length - suffix.length);
+						return [
+							{
+								...agent,
+								name: mention.agent,
+								description,
+								acp: { ...agent.acp, model, effort: mention.thinkingLevel },
+								filePath: undefined,
+							},
+						];
+					}
+					return [
+						{
+							...task,
+							name: mention.agent,
+							description,
+							model: [mentionDispatchSelector(mention)],
+							thinkingLevel: mention.thinkingLevel ?? task.thinkingLevel,
+							serviceTier: mention.speed && MODEL_SPEED_TIERS[mention.speed],
+							filePath: undefined,
+						},
+					];
+				}),
 		];
 	}
 }

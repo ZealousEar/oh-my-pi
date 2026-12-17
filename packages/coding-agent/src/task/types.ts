@@ -269,6 +269,12 @@ export interface AcpAgentBackend {
 	config?: Record<string, string | boolean>;
 	/** Extra environment variables for the agent process. */
 	env?: Record<string, string>;
+	/** Extra instructions per model value, appended to the agent's prompt when that model runs. */
+	prompts?: Record<string, string>;
+	/** Model for this spawn, set through the agent's `model`-category option; wins over `config`. */
+	model?: string;
+	/** Thinking level for this spawn, set through the agent's `thought_level`-category option; wins over `config`. */
+	effort?: string;
 }
 
 /** Agent definition (bundled or discovered) */

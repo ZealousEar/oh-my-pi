@@ -53,7 +53,7 @@ Parsing comes from frontmatter via `parseAgentFields()` (`src/discovery/helpers.
 - `prewalk: true` starts the subagent on its resolved model and hands off to the default prewalk target (the `smol` role) at its first edit/write, exactly like the session-level `--prewalk`; a string value (e.g. `prewalk: "@smol"` or `prewalk: "openai/gpt-5-mini"`) picks a custom target. The `task.agentPrewalk` settings record (agent name → `"on"` / `"off"` / pattern, configured per agent from the `/agents` hub via its prewalk strip) overrides the frontmatter. Resolution happens in `runSubprocess` (`src/task/executor.ts`). An unavailable target is skipped instead of failing the spawn. A resolved target is skipped only when both its model identity and its effective thinking mode/level match the starting selection after model clamping; a same-model effort downgrade is a real hand-off and still arms and switches at the first edit/write.
 - `task.agentPrewalkAuto` is a settings-only record (agent name → `"on"` / `"off"` / pattern; no frontmatter field) that judges per assignment instead of arming unconditionally. For an agent whose frontmatter, `task.prewalk` and `task.agentPrewalk` resolve to nothing, an entry of `"on"` or a pattern sends the assignment text once to the same native judge used by auto-prewalk, at spawn; `"on"` hands off to `prewalk.autoTarget` and any other value is the target model pattern or role. An unconditional prewalk wins and is never judged. See [Subagent prewalk](./prewalk.md#subagent-prewalk).
 - `advisor: true` pairs spawned sessions of the agent with an advisor running the model resolved for the `advisor` role; a string value (e.g. `advisor: "deepseek/deepseek-v4-flash"` or `advisor: "@smol:high"`) sets an explicit advisor model pattern (optional `:level` suffix), applied as the spawned session's `modelRoles.advisor`. The `task.agentAdvisor` settings record (agent name → `"on"` / `"off"` / pattern, configured per agent from the `/agents` hub via its advisor strip) overrides the frontmatter. Resolution happens in `runSubprocess` (`src/task/executor.ts`); subagents default to no advisor, and the effective opt-in is persisted in `session_init` so cold revival restores it.
-- `acp` (`AcpAgentBackend`, parsed by `parseAcpBackend()`) runs the agent as an external Agent Client Protocol agent instead of an omp session; see [External ACP agents](#external-acp-agents). It is an object with `command` (required, non-empty string), `args` (string array), `config` (map of ACP session config option id → string or boolean) and `env` (map of strings). Any malformed `acp` value makes the whole definition invalid, so a prompt written for another harness never loads as a native agent.
+- `acp` (`AcpAgentBackend`, parsed by `parseAcpBackend()`) runs the agent as an external Agent Client Protocol agent instead of an omp session; see [External ACP agents](#external-acp-agents). It is an object with `command` (required, non-empty string), `args` (string array), `config` (map of ACP session config option id → string or boolean), `env` (map of strings) and `prompts` (list of `{ model, prompt }` entries; see [Model mentions](#model-mentions)). Any malformed `acp` value makes the whole definition invalid, so a prompt written for another harness never loads as a native agent.
 
 ## External ACP agents
 
@@ -89,7 +89,7 @@ Antigravity advertises the config ids `model` (`gemini-4-neon`, `gemini-4-carbon
 | Brought by the external agent | its model, system prompt, built-in tools, login and permission settings; token cost is accounted by the agent, not omp |
 | Lent by omp | the tools named in `tools`, over a loopback MCP server named `omp`; the definition's body as prompt text |
 | Rejected before launch | visible pane, an output schema, isolated execution, plan mode, a restricted tool session, kernel-defined custom tools, `advisor`, `prewalk`, a `command` not found on `PATH` |
-| Dropped | omp model roles and effort, skills, rules, context files, IRC, nested spawns, follow-up turns |
+| Dropped | omp model roles and effort (a `^` tag's model and level still apply; see [Model mentions](#model-mentions)), skills, rules, context files, IRC, nested spawns, follow-up turns |
 
 Preflight rejections name every offending item in one error; no process starts.
 
@@ -105,6 +105,35 @@ Permission requests from the agent are answered with allow-once, falling back to
 - The agent must advertise `mcpCapabilities.http`. Otherwise nothing is lent and the result says so.
 
 Every result's stderr lists the agent name/version and command, the final session options, the lent tools, and the withheld tools with reasons.
+
+### Model mentions
+
+Every agent definition with an `acp` block adds one row per model that agent advertises to the `^` model-mention menu in the prompt editor, written `<agent-name>/<model>`, such as `^agy/gemini-4-carbon`. Typing `^gemi` lists them beside the session's own models.
+
+- These rows exist only in the `^` menu. They never appear in the main model picker and cannot be the session model: the external agent runs its own loop.
+- Picking one creates a session subagent (`m1`, `m2`, …) as any [`^` mention](#user-tagged-model-agents) does, but its spawns run in the external agent with that model. It keeps the agent file's prompt body, its `tools` list (the omp tools lent over MCP) and its `acp.config` (such as `mode`).
+- An effort suffix sets the level: `^agy/gemini-4-carbon:high`. Only levels the agent advertises for that model are offered and accepted, and they differ per model. With agy 1.5.31, Gemini 4 Carbon offers `low`, `medium` and `high`; Neon and Hydrogen also offer `xhigh`; the orchestrator models offer none. The level is set through the agent's session option in the `thought_level` category. Without a suffix, the level from `acp.config` applies, or else the agent's default. Speed suffixes (`:fast`) are not available for these rows.
+- The tag's model and effort win over the model and thinking-level entries of `acp.config`. The model is applied first, because other options can depend on it. A value the agent does not offer fails the spawn with the list of accepted values.
+
+`acp.prompts` appends a per-model prompt. Each entry is `{ model, prompt }`; the entry whose `model` equals the model the spawn runs on is appended to the agent file's body. It is a list rather than a map because frontmatter keys are normalized (kebab-case to camelCase), which would mangle model ids.
+
+```yaml
+acp:
+  command: agy
+  args: [acp]
+  config:
+    model: gemini-4-carbon
+    thought_level: high
+  prompts:
+    - model: gemini-4-carbon
+      prompt: Prefer small, verified diffs.
+    - model: gemini-4-hydrogen
+      prompt: Answer briefly.
+```
+
+The model list is available only inside an ACP session. The first time the `^` menu opens, omp starts the agent once in the background (about 1.5 s for agy), reads its models and levels, and caches them in `acp-models.json` in the omp agent cache directory. The cache key is the agent binary's path, size and modification time plus `args` and `env`. The rows appear when the probe finishes. Later sessions read the cache and start nothing until the binary changes.
+
+Each probe leaves one empty saved conversation in the external agent's own history (observed with agy).
 
 ### Failure and cancellation
 

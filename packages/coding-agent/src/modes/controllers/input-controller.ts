@@ -3675,6 +3675,7 @@ export class InputController {
 			source: createModelBrowserSource(this.ctx.settings, model => this.ctx.session.effectiveServiceTier(model)),
 			registry: this.ctx.session.modelRegistry,
 			scopedModels: () => this.ctx.session.scopedModels.map(s => s.model),
+			acp: this.ctx.session.acpModels,
 		};
 		const provider = createPromptActionAutocompleteProvider({
 			commands,

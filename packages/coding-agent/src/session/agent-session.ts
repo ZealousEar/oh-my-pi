@@ -332,6 +332,8 @@ import type { WorkPoolYieldItem } from "../task/workpool-yield";
 import type { AgentDefinition } from "../task/types";
 import type { AgentOutputManager } from "../task/output-manager";
 import { spawnRootSessionId } from "../task/root-session";
+import { AcpModelCatalog } from "../task/acp/catalog";
+import { discoverAgents } from "../task/discovery";
 import type { ModelMention } from "./model-mention-syntax";
 import { ModelMentionRegistry, type ResolvedModelMention, referencedModelAgents } from "./model-mentions";
 import { parseCommandArgs } from "../utils/command-args";
@@ -1401,6 +1403,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	readonly #leftoverProcesses: LeftoverProcessTracker;
 	readonly #autoParallel: AutoParallelCoordinator;
 	readonly #modelMentions: ModelMentionRegistry;
+	/** Models that external ACP agents offer for `^` mentions; never session models. */
+	readonly acpModels: AcpModelCatalog;
 	readonly #atomRefs = new SessionAtomRefs();
 	#workPoolYieldItems: readonly WorkPoolYieldItem[] = [];
 	/** Item set matching the last successfully rebuilt provider prompt. The base
@@ -2792,11 +2796,16 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 					telemetry: this.agent.telemetry,
 				}),
 		});
+		this.acpModels = new AcpModelCatalog({
+			agents: async () =>
+				(await discoverAgents(this.sessionManager.getCwd(), undefined, this.effectiveExtensionRoots)).agents,
+		});
 		this.#modelMentions = new ModelMentionRegistry({
 			sessionManager: this.sessionManager,
 			modelRegistry: this.#modelRegistry,
 			scopedModels: () => this.scopedModels.map(s => s.model),
 			inheritedAgents: config.inheritedSessionAgents,
+			acpModels: this.acpModels,
 		});
 		this.#ownedAsyncJobManager = config.ownedAsyncJobManager;
 		this.#asyncJobManager = config.asyncJobManager ?? config.ownedAsyncJobManager;
@@ -10126,6 +10135,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		user: boolean,
 		options?: { deferModels?: boolean; images?: readonly ImageContent[] },
 	) {
+		// A typed `^agent/model` resolves only once the ACP agents in reach are known; this starts none.
+		if (user && (document !== undefined || text.includes("^"))) await this.acpModels.load();
 		const sessionId = this.sessionId;
 		let parts = user ? this.#parseUserAtoms(document ?? text) : flattenRichText(document ?? text);
 		if (user) parts = expandUnwrappedPastes(parts);

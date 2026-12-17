@@ -1,0 +1,1 @@
+{{name}} ({{selector}}) — external agent pinned to this model, tagged by the user; it runs in its own program with its own tools. Its model{% if effort %} and effort are{% else %} is{% endif %} fixed: omit `model` and `effort` for it.

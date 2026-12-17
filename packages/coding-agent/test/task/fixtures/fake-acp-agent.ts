@@ -1,7 +1,9 @@
 /**
  * Minimal ACP agent for the external-agent backend tests. The prompt text picks
  * the script: `lookup` narrates, calls the lent `vault_lookup` tool over MCP and
- * answers; `hang` starts a tool call and waits for `session/cancel`.
+ * answers; `hang` starts a tool call and waits for `session/cancel`; `report`
+ * answers with the session's model, thinking level and the prompt it was given.
+ * The thinking levels on offer depend on the selected model, as real agents' do.
  */
 import {
 	type Agent,
@@ -32,7 +34,16 @@ const config: SessionConfigOption[] = [
 			{ value: "slow", name: "Slow" },
 		],
 	},
+	{
+		id: "thinking",
+		name: "Thinking",
+		category: "thought_level",
+		type: "select",
+		currentValue: "low",
+		options: [{ value: "low", name: "Low" }],
+	},
 ];
+const LEVELS: Record<string, string[]> = { fast: ["low"], slow: ["low", "high", "xhigh"] };
 const cancelled = Promise.withResolvers<void>();
 
 async function mcpCall(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -66,12 +77,21 @@ new AgentSideConnection(
 			setSessionConfigOption: params => {
 				const option = config.find(entry => entry.id === params.configId);
 				if (option?.type === "select" && typeof params.value === "string") option.currentValue = params.value;
+				const thinking = config[1];
+				if (params.configId === "model" && thinking?.type === "select" && typeof params.value === "string") {
+					thinking.options = (LEVELS[params.value] ?? []).map(value => ({ value, name: value }));
+					thinking.currentValue = "low";
+				}
 				return { configOptions: config };
 			},
 			cancel: () => cancelled.resolve(),
 			prompt: async params => {
 				const { sessionId } = params;
 				const text = params.prompt.map(block => (block.type === "text" ? block.text : "")).join("");
+				if (text.includes("report")) {
+					await say(sessionId, `model=${config[0]?.currentValue} thinking=${config[1]?.currentValue}\n${text}`);
+					return { stopReason: "end_turn" };
+				}
 				await say(sessionId, "Looking it up.");
 				await connection.sessionUpdate({
 					sessionId,

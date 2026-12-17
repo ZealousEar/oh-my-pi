@@ -6,6 +6,7 @@ import type { AgentTool } from "@oh-my-pi/pi-agent-core";
 import { parseAgentFields } from "@oh-my-pi/pi-coding-agent/discovery/helpers";
 import { runAcpSubagent } from "@oh-my-pi/pi-coding-agent/task/acp/backend";
 import type { ExecutorOptions } from "@oh-my-pi/pi-coding-agent/task/executor";
+import type { AcpAgentBackend } from "@oh-my-pi/pi-coding-agent/task/types";
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
 
 const FAKE_AGENT = path.join(import.meta.dir, "fixtures", "fake-acp-agent.ts");
@@ -22,7 +23,14 @@ describe("external ACP agent backend", () => {
 		await fs.rm(dir, { recursive: true, force: true });
 	});
 
-	function run(task: string, extra: { config?: Record<string, string>; options?: Partial<ExecutorOptions> } = {}) {
+	function run(
+		task: string,
+		extra: {
+			config?: Record<string, string>;
+			backend?: Partial<AcpAgentBackend>;
+			options?: Partial<ExecutorOptions>;
+		} = {},
+	) {
 		const vault = {
 			name: "vault_lookup",
 			label: "vault_lookup",
@@ -45,6 +53,7 @@ describe("external ACP agent backend", () => {
 				args: [FAKE_AGENT],
 				env: { FAKE_ACP_CANCEL_MARK: path.join(dir, "cancelled") },
 				...(extra.config ? { config: extra.config } : {}),
+				...extra.backend,
 			},
 			executable: process.execPath,
 			session,
@@ -82,6 +91,26 @@ describe("external ACP agent backend", () => {
 		expect(vaultCalls).toEqual([]);
 	});
 
+	it("lets a spawn's model and effort win over the file's options and sends that model's prompt", async () => {
+		const result = await run("report", {
+			// `thinking: xhigh` is not offered on the file's own model; the spawn's model is applied first.
+			config: { model: "fast", thinking: "xhigh" },
+			backend: { model: "slow", effort: "high", prompts: { fast: "FAST-RULES", slow: "SLOW-RULES" } },
+		});
+
+		expect(result.error).toBeUndefined();
+		expect(result.output).toContain("model=slow thinking=high");
+		expect(result.output).toContain("SLOW-RULES");
+		expect(result.output).not.toContain("FAST-RULES");
+	});
+
+	it("fails when the spawn's effort is not offered for its model", async () => {
+		const result = await run("report", { backend: { model: "fast", effort: "high" } });
+
+		expect(result.exitCode).toBe(1);
+		expect(result.error).toContain('does not accept "high" (available: low)');
+	});
+
 	it("cancels the agent's turn when the caller aborts", async () => {
 		const controller = new AbortController();
 		const result = await run("hang", {
@@ -107,5 +136,13 @@ describe("agent `acp` frontmatter", () => {
 		expect(parseAgentFields({ ...base, acp: { command: " agy " } })?.acp).toEqual({ command: "agy", args: [] });
 		expect(parseAgentFields({ ...base, acp: { args: ["acp"] } })).toBeNull();
 		expect(parseAgentFields({ ...base, acp: { command: "agy", config: { model: 3 } } })).toBeNull();
+		// Model ids are list values: a map key such as `gemini-4-carbon` would not survive frontmatter parsing.
+		expect(
+			parseAgentFields({
+				...base,
+				acp: { command: "agy", prompts: [{ model: "gemini-4-carbon", prompt: "Be terse." }] },
+			})?.acp?.prompts,
+		).toEqual({ "gemini-4-carbon": "Be terse." });
+		expect(parseAgentFields({ ...base, acp: { command: "agy", prompts: { carbon: "x" } } })).toBeNull();
 	});
 });

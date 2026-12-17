@@ -171,30 +171,53 @@ async function readTail(stream: ReadableStream<Uint8Array>, sink: { text: string
 }
 
 /**
- * Apply the definition's `acp.config` to the session. An id or value the agent
- * does not advertise fails the run: silently keeping the agent's default would
- * report work from a model nobody asked for.
+ * Apply the definition's `acp` settings to the session: the model first, since
+ * the other options an agent offers can depend on it, then `acp.config`, then
+ * the thinking level. A spawn's own `model`/`effort` win over `config`. An id
+ * or value the agent does not advertise fails the run: silently keeping the
+ * agent's default would report work from a model nobody asked for.
  */
 async function applySessionConfig(
 	connection: ClientSideConnection,
 	sessionId: string,
 	advertised: SessionConfigOption[],
-	wanted: Record<string, string | boolean>,
+	backend: AcpAgentBackend,
 ): Promise<SessionConfigOption[]> {
 	let current = advertised;
-	for (const [configId, value] of Object.entries(wanted)) {
-		const option = current.find(entry => entry.id === configId);
+	const set = async (option: SessionConfigOption | undefined, configId: string, value: string | boolean) => {
 		if (!option) {
 			const ids = current.map(entry => entry.id).join(", ") || "none";
 			throw new Error(`The agent has no session option "${configId}" (available: ${ids})`);
 		}
 		if (option.type === "select" && !option.options.some(entry => entry.value === value)) {
 			const values = option.options.map(entry => entry.value).join(", ");
-			throw new Error(`Session option "${configId}" does not accept "${value}" (available: ${values})`);
+			throw new Error(`Session option "${option.id}" does not accept "${value}" (available: ${values})`);
 		}
-		if (option.currentValue === value) continue;
-		current = (await connection.setSessionConfigOption({ sessionId, configId, value })).configOptions;
+		if (option.currentValue === value) return;
+		current = (await connection.setSessionConfigOption({ sessionId, configId: option.id, value })).configOptions;
+	};
+	const inCategory = (category: string) => current.find(entry => entry.category === category);
+	const config = { ...backend.config };
+	const modelOption = inCategory("model");
+	if (backend.model !== undefined) {
+		await set(modelOption, "model", backend.model);
+		if (modelOption) delete config[modelOption.id];
+	} else if (modelOption && config[modelOption.id] !== undefined) {
+		await set(modelOption, modelOption.id, config[modelOption.id]!);
+		delete config[modelOption.id];
 	}
+	if (backend.effort !== undefined) {
+		const effortOption = inCategory("thought_level");
+		if (effortOption) delete config[effortOption.id];
+	}
+	for (const [configId, value] of Object.entries(config)) {
+		await set(
+			current.find(entry => entry.id === configId),
+			configId,
+			value,
+		);
+	}
+	if (backend.effort !== undefined) await set(inCategory("thought_level"), "thought_level", backend.effort);
 	return current;
 }
 
@@ -365,12 +388,12 @@ export async function runAcpSubagent(args: {
 			);
 		}
 		sessionId = created.sessionId;
-		configOptions = await step(
-			applySessionConfig(connection, sessionId, created.configOptions ?? [], backend.config ?? {}),
-		);
+		configOptions = await step(applySessionConfig(connection, sessionId, created.configOptions ?? [], backend));
 
+		const model = configOptions.find(option => option.category === "model")?.currentValue;
+		const modelPrompt = typeof model === "string" ? backend.prompts?.[model] : undefined;
 		const text = prompt.render(acpSubagentPromptTemplate, {
-			systemPrompt: options.agent.systemPrompt.trim(),
+			systemPrompt: [options.agent.systemPrompt.trim(), modelPrompt?.trim()].filter(Boolean).join("\n\n"),
 			context: options.context,
 			task: options.task,
 		});

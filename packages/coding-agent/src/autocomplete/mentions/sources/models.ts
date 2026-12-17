@@ -31,7 +31,13 @@ import {
 	withMentionModifiers,
 } from "../../../session/model-mention-syntax";
 import { AUTO_THINKING } from "../../../thinking/levels";
-import { type DiscoveryRetryRegistry, modelSuffixCompletions } from "../../model-mention";
+import {
+	type AcpMentionModels,
+	createAcpItemMerger,
+	type DiscoveryRetryRegistry,
+	modelSuffixCompletions,
+	pendingMentionDiscovery,
+} from "../../model-mention";
 import {
 	bestMatchTier,
 	MATCH_TIER,
@@ -49,6 +55,7 @@ export interface ModelsMentionHost {
 	readonly source: ModelBrowserSource;
 	readonly registry: DiscoveryRetryRegistry;
 	readonly scopedModels: () => ReadonlyArray<Model>;
+	readonly acp?: AcpMentionModels;
 }
 
 function formatContextShort(tokens: number | null | undefined): string {
@@ -200,12 +207,17 @@ export class ModelsMentionSource implements MentionSource {
 	#providerCache?: { items: ReadonlyArray<ModelBrowserItem>; keys: ReadonlySet<string> };
 	#availableCache?: { models: readonly Model[]; ids: ReadonlySet<string> };
 
+	readonly #mergeAcp: (items: ModelBrowserItem[]) => ModelBrowserItem[];
+
 	constructor(host: ModelsMentionHost) {
 		this.#host = host;
+		this.#mergeAcp = createAcpItemMerger(host.acp);
 	}
 
 	#scope(): SessionModelScope {
-		return buildSessionModelScope(this.#host.source, this.#host.registry, this.#host.scopedModels());
+		const scope = buildSessionModelScope(this.#host.source, this.#host.registry, this.#host.scopedModels());
+		const items = this.#mergeAcp(scope.items);
+		return items === scope.items ? scope : { ...scope, items };
 	}
 
 	#getRanker(scope: SessionModelScope): ModelItemRanker {
@@ -387,7 +399,7 @@ export class ModelsMentionSource implements MentionSource {
 		signal: AbortSignal,
 		_onPartial: (result: MentionSourceResult) => void,
 	): Promise<MentionSourceResult | null> {
-		const pending = this.#host.registry.retryUnavailableDiscovery();
+		const pending = pendingMentionDiscovery(this.#host.registry, this.#host.acp);
 		if (!pending) return null;
 		await untilAborted(signal, pending);
 		if (signal.aborted) return null;
