@@ -271,6 +271,8 @@ export interface AcpAgentBackend {
 	env?: Record<string, string>;
 	/** Extra instructions per model value, appended to the agent's prompt when that model runs. */
 	prompts?: Record<string, string>;
+	/** Model/effort combinations disallowed by the agent owner. */
+	blockedEfforts?: { model: string; effort: string }[];
 	/** Model for this spawn, set through the agent's `model`-category option; wins over `config`. */
 	model?: string;
 	/** Thinking level for this spawn, set through the agent's `thought_level`-category option; wins over `config`. */

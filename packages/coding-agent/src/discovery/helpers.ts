@@ -317,6 +317,15 @@ function parseAcpBackend(value: unknown): AcpAgentBackend | null | undefined {
 		}
 		backend.env = env;
 	}
+	if (record.blockedEfforts != null) {
+		if (!Array.isArray(record.blockedEfforts)) return null;
+		backend.blockedEfforts = [];
+		for (const entry of record.blockedEfforts) {
+			if (!isRecord(entry) || typeof entry.model !== "string" || typeof entry.effort !== "string") return null;
+			if (!entry.model.trim() || !entry.effort.trim()) return null;
+			backend.blockedEfforts.push({ model: entry.model.trim(), effort: entry.effort.trim() });
+		}
+	}
 	if (record.prompts != null) {
 		// A list, not a map: frontmatter keys are normalized to camelCase, which would mangle model ids.
 		if (!Array.isArray(record.prompts)) return null;
@@ -354,9 +363,12 @@ export function parseAgentFields(frontmatter: Record<string, unknown>): ParsedAg
 
 	const acp = parseAcpBackend(frontmatter.acp);
 	if (acp === null) {
-		logger.warn("Agent acp declaration is invalid; expected { command, args?, config?, env?, prompts? }", {
-			agent: name,
-		});
+		logger.warn(
+			"Agent acp declaration is invalid; expected { command, args?, config?, env?, prompts?, blockedEfforts? }",
+			{
+				agent: name,
+			},
+		);
 		return null;
 	}
 	// Only absent or null tools select defaults; malformed restrictions must not widen access.

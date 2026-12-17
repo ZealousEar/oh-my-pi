@@ -131,6 +131,20 @@ acp:
       prompt: Answer briefly.
 ```
 
+`acp.blockedEfforts` blocks model/effort combinations the agent offers but should not run. Each entry is a `{ model, effort }` pair of strings:
+
+```yaml
+acp:
+  command: agy
+  args: [acp]
+  blockedEfforts:
+    - { model: gemini-4-carbon, effort: low }
+```
+
+- A blocked pair is left out of the `^` effort suggestions: `^agy/gemini-4-carbon:low` is not offered.
+- A blocked pair that is typed as a tag by hand or comes back with a restored session still binds to the agent, and its spawn fails with `Agent policy blocks <model>:<effort>` before `session/prompt`; no prompt is sent.
+- Defaults are checked too: after `session/new` and the `config` options, the session's current model and `thought_level` values are matched against the list, so neither an `acp.config` entry nor the agent's own default can run a blocked pair.
+
 The model list is available only inside an ACP session. The first time the `^` menu opens, omp starts the agent once in the background (about 1.5 s for agy), reads its models and levels, and caches them in `acp-models.json` in the omp agent cache directory. The cache key is the agent binary's path, size and modification time plus `args` and `env`. The rows appear when the probe finishes. Later sessions read the cache and start nothing until the binary changes.
 
 Each probe leaves one empty saved conversation in the external agent's own history (observed with agy).

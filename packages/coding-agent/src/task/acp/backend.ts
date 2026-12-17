@@ -291,6 +291,12 @@ export async function runAcpSubagent(args: {
 		return result;
 	}
 
+	const blocked = (model: unknown, effort: unknown) =>
+		backend.blockedEfforts?.some(pair => pair.model === model && pair.effort === effort);
+	if (blocked(backend.model, backend.effort)) {
+		return buildResult({ exitCode: 1, error: `Agent policy blocks ${backend.model}:${backend.effort}` });
+	}
+
 	// One stop channel for caller abort, the wall-clock cap and an agent that
 	// dies mid-request: every awaited protocol step races it.
 	const stop = Promise.withResolvers<never>();
@@ -391,6 +397,8 @@ export async function runAcpSubagent(args: {
 		configOptions = await step(applySessionConfig(connection, sessionId, created.configOptions ?? [], backend));
 
 		const model = configOptions.find(option => option.category === "model")?.currentValue;
+		const effort = configOptions.find(option => option.category === "thought_level")?.currentValue;
+		if (blocked(model, effort)) throw new Error(`Agent policy blocks ${model}:${effort}`);
 		const modelPrompt = typeof model === "string" ? backend.prompts?.[model] : undefined;
 		const text = prompt.render(acpSubagentPromptTemplate, {
 			systemPrompt: [options.agent.systemPrompt.trim(), modelPrompt?.trim()].filter(Boolean).join("\n\n"),

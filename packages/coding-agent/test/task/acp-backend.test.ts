@@ -111,6 +111,17 @@ describe("external ACP agent backend", () => {
 		expect(result.error).toContain('does not accept "high" (available: low)');
 	});
 
+	it("rejects blocked tags and agent defaults before tools run, preserving allowed overrides", async () => {
+		const backend = { model: "slow", blockedEfforts: [{ model: "slow", effort: "low" }] };
+		for (const effort of ["low", undefined]) {
+			const result = await run("lookup", { backend: { ...backend, effort } });
+			expect(result.exitCode).toBe(1);
+			expect(result.error).toContain("blocks slow:low");
+		}
+		expect(vaultCalls).toEqual([]);
+		expect((await run("report", { backend: { ...backend, effort: "high" } })).output).toContain("thinking=high");
+	});
+
 	it("cancels the agent's turn when the caller aborts", async () => {
 		const controller = new AbortController();
 		const result = await run("hang", {
@@ -144,5 +155,6 @@ describe("agent `acp` frontmatter", () => {
 			})?.acp?.prompts,
 		).toEqual({ "gemini-4-carbon": "Be terse." });
 		expect(parseAgentFields({ ...base, acp: { command: "agy", prompts: { carbon: "x" } } })).toBeNull();
+		expect(parseAgentFields({ ...base, acp: { command: "ext", blockedEfforts: [{ model: "slow" }] } })).toBeNull();
 	});
 });

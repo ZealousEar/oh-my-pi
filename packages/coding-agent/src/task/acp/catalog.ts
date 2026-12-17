@@ -138,7 +138,13 @@ const ACP_MENTION_API = "acp-agent";
 
 /** A mention candidate: `provider` is the agent's name, `id` the agent's model value. */
 function mentionModel(agent: AgentDefinition, advertised: AcpAdvertisedModel): Model {
-	const efforts = advertised.efforts.map(parseEffort).filter((effort): effort is Effort => effort !== undefined);
+	const efforts = advertised.efforts
+		.map(parseEffort)
+		.filter(
+			(effort): effort is Effort =>
+				effort !== undefined &&
+				!agent.acp?.blockedEfforts?.some(pair => pair.model === advertised.id && pair.effort === effort),
+		);
 	return buildModel({
 		id: advertised.id,
 		name: advertised.name,

@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
+import { Effort } from "@oh-my-pi/pi-catalog/effort";
+import { getSupportedEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
 import { createAcpItemMerger } from "@oh-my-pi/pi-coding-agent/autocomplete/model-mention";
 import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
 import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
@@ -79,6 +81,19 @@ describe("ACP agent models as ^ mentions", () => {
 			tools: ["read"],
 			acp: { command: process.execPath, config: { model: "fast" }, model: "slow", effort: "xhigh" },
 		});
+	});
+
+	it("hides blocked levels but keeps explicit tags routed to the enforcing backend", async () => {
+		const blockedEfforts = [{ model: "slow", effort: "low" }];
+		const acp = new AcpModelCatalog({
+			agents: async () => [{ ...ext, acp: { ...ext.acp!, blockedEfforts } }],
+			cacheFile: dir.join("acp-models.json"),
+		});
+		await acp.probe();
+		expect(acp.models.map(model => getSupportedEfforts(model))).toEqual([[Effort.Low], [Effort.High, Effort.XHigh]]);
+		const tagged = mentions(acp);
+		tagged.register("ext/slow:low");
+		expect(tagged.sessionAgents()[0]?.acp).toMatchObject({ model: "slow", effort: "low", blockedEfforts });
 	});
 
 	it("answers from the disk cache without starting the agent, and restores tags on a resumed branch", async () => {

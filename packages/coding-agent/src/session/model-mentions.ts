@@ -144,7 +144,12 @@ export class ModelMentionRegistry {
 			const model = named(base);
 			if (!model) continue;
 			const { effort, speed } = modifiers;
-			if (effort && !getSupportedEfforts(model).includes(effort)) return undefined;
+			if (effort && !getSupportedEfforts(model).includes(effort)) {
+				// Keep a manually typed blocked tag bound to the ACP agent. Dispatch returns the
+				// policy error; leaving it as plain text could send the task to a different agent.
+				const blocked = acp?.ownerOf(model)?.acp?.blockedEfforts;
+				if (!blocked?.some(pair => pair.model === model.id && pair.effort === effort)) return undefined;
+			}
 			// An external agent has no speed option, whatever lineage its model id suggests.
 			if (speed && (acp?.ownerOf(model) || !supportedModelSpeeds(model).includes(speed))) return undefined;
 			// A spelling whose canonical or dispatched selector is another model's id (`:ma` beside a

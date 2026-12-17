@@ -6,6 +6,7 @@
 
 - Agent definitions accept an `acp:` block (`command`, `args`, `config`, `env`) that runs the subagent as an external Agent Client Protocol agent, such as Google Antigravity's `agy acp`, in its own harness with its own model and login; the omp tools named in `tools` are lent to it over a loopback MCP server.
 - The `^` model-mention menu lists the models of each external ACP agent as `<agent>/<model>` rows (e.g. `^agy/gemini-4-carbon:high`), spawning that agent with the picked model and effort; `acp.prompts` adds a per-model prompt to the agent's body.
+- `acp.blockedEfforts` lists `{ model, effort }` pairs an external ACP agent must not run: they are hidden from `^` effort suggestions, and a hand-typed or restored tag, an `acp.config` entry, or the agent's default that lands on one fails before the prompt is sent.
 
 ## [19.4.9] - 2026-12-08
 
