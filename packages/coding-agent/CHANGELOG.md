@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Agent definitions accept an `acp:` block (`command`, `args`, `config`, `env`) that runs the subagent as an external Agent Client Protocol agent, such as Google Antigravity's `agy acp`, in its own harness with its own model and login; the omp tools named in `tools` are lent to it over a loopback MCP server.
+
 ## [19.4.9] - 2026-12-08
 
 ### Breaking Changes

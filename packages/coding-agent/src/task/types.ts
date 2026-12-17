@@ -257,6 +257,20 @@ export function canSpawnAtDepth(maxRecursionDepth: number, taskDepth: number): b
 	return maxRecursionDepth < 0 || taskDepth < maxRecursionDepth;
 }
 
+/**
+ * External Agent Client Protocol agent that runs an agent definition instead
+ * of an in-process omp session. The process is spawned unmodified and spoken
+ * to over stdio; it keeps its own model, system prompt, tools and login.
+ */
+export interface AcpAgentBackend {
+	command: string;
+	args: string[];
+	/** ACP session config options applied by id after session creation (e.g. `model`, `thought_level`, `mode`). */
+	config?: Record<string, string | boolean>;
+	/** Extra environment variables for the agent process. */
+	env?: Record<string, string>;
+}
+
 /** Agent definition (bundled or discovered) */
 export interface AgentDefinition {
 	name: string;
@@ -292,6 +306,8 @@ export interface AgentDefinition {
 	prewalk?: boolean | string;
 	/** Advisor for spawned sessions of this agent: `true` = advise with the default advisor-role model, string = advise with that model pattern (optional `:level` suffix). Absent/`false` = no advisor. */
 	advisor?: boolean | string;
+	/** Present = spawns run as this external ACP agent; `tools` then names the omp tools bridged to it over MCP. */
+	acp?: AcpAgentBackend;
 	source: AgentSource;
 	filePath?: string;
 }

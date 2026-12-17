@@ -34,6 +34,7 @@ import type { MCPRequestIdFormat } from "../mcp/types";
 import { type ConfiguredThinkingLevel } from "../utils/render-utils";
 import { parseConfiguredThinkingLevel } from "../thinking/levels";
 import { normalizeToolNames } from "../tools/builtin-names";
+import type { AcpAgentBackend } from "../task/types";
 
 import { realpathIfExists, resolveContainedPath } from "./contained-path";
 import { buildPluginDirRoot } from "./plugin-dir-roots";
@@ -279,6 +280,43 @@ export interface ParsedAgentFields {
 	prewalk?: boolean | string;
 	/** `true` = advise with the default advisor-role model; string = advise with that model pattern. */
 	advisor?: boolean | string;
+	/** External ACP agent backing this definition. */
+	acp?: AcpAgentBackend;
+}
+
+/**
+ * Parse the `acp` block. `undefined` = absent, `null` = present but unusable:
+ * a malformed block must not turn the definition into a native omp agent
+ * running a prompt written for another harness.
+ */
+function parseAcpBackend(value: unknown): AcpAgentBackend | null | undefined {
+	if (value == null) return undefined;
+	if (typeof value !== "object" || Array.isArray(value)) return null;
+	const record = value as Record<string, unknown>;
+	const command = typeof record.command === "string" ? record.command.trim() : "";
+	if (!command) return null;
+	const args = record.args == null ? [] : Array.isArray(record.args) ? record.args : null;
+	if (!args?.every(arg => typeof arg === "string")) return null;
+	const backend: AcpAgentBackend = { command, args };
+	if (record.config != null) {
+		if (typeof record.config !== "object" || Array.isArray(record.config)) return null;
+		const config: Record<string, string | boolean> = {};
+		for (const [key, entry] of Object.entries(record.config)) {
+			if (typeof entry !== "string" && typeof entry !== "boolean") return null;
+			config[key] = entry;
+		}
+		backend.config = config;
+	}
+	if (record.env != null) {
+		if (typeof record.env !== "object" || Array.isArray(record.env)) return null;
+		const env: Record<string, string> = {};
+		for (const [key, entry] of Object.entries(record.env)) {
+			if (typeof entry !== "string") return null;
+			env[key] = entry;
+		}
+		backend.env = env;
+	}
+	return backend;
 }
 
 /**
@@ -303,6 +341,11 @@ export function parseAgentFields(frontmatter: Record<string, unknown>): ParsedAg
 		return null;
 	}
 
+	const acp = parseAcpBackend(frontmatter.acp);
+	if (acp === null) {
+		logger.warn("Agent acp declaration is invalid; expected { command, args?, config?, env? }", { agent: name });
+		return null;
+	}
 	// Only absent or null tools select defaults; malformed restrictions must not widen access.
 	const rawTools = frontmatter.tools;
 	let tools = rawTools == null ? undefined : (parseArrayOrCSV(rawTools) ?? []);
@@ -383,6 +426,7 @@ export function parseAgentFields(frontmatter: Record<string, unknown>): ParsedAg
 		memory,
 		prewalk,
 		advisor,
+		...(acp ? { acp } : {}),
 	};
 }
 

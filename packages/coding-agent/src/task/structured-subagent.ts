@@ -7,7 +7,7 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import path from "node:path";
-import { getAgentDir, prompt, Snowflake } from "@oh-my-pi/pi-utils";
+import { $which, getAgentDir, prompt, Snowflake } from "@oh-my-pi/pi-utils";
 import { shortenPath } from "../utils/render-utils";
 import { modelKind } from "@oh-my-pi/pi-catalog/types";
 import { bucketRules } from "../capability/rule-buckets";
@@ -47,6 +47,7 @@ import { owningSessionId } from "../tools/session-id";
 import { isSessionIrcEnabled } from "../irc/messaging";
 import { buildOutputValidator } from "../tools/output-schema-validator";
 import { trackLateCleanup } from "../utils/late-cleanup";
+import { runAcpSubagent } from "./acp/backend";
 import { type DiscoveryResult, discoverAgents, getAgent } from "./discovery";
 import { renderStepPrompts } from "./steps";
 import {
@@ -1014,6 +1015,47 @@ function describeSalvagedWork(result: SingleResult): string {
 }
 
 /**
+ * Run this subagent as the external ACP agent its definition names, or return
+ * undefined for a native definition.
+ *
+ * The external agent is another harness, so every parent-side capability it
+ * cannot honour is rejected here rather than quietly lost.
+ */
+async function runAcpBackendIfRequested(args: {
+	request: StructuredSubagentRequest;
+	policy: EffectiveSubagentPolicy;
+	options: ExecutorOptions;
+}): Promise<SingleResult | undefined> {
+	const { request, policy, options } = args;
+	const backend = policy.effectiveAgent.acp;
+	if (!backend) return undefined;
+	const unsupported = [
+		request.visible === true && "a visible pane",
+		policy.schema.source !== "none" && "an output schema",
+		policy.isIsolated && "isolated execution",
+		policy.planMode && "plan mode's read-only tool restriction",
+		options.restrictToolNames === true && "a restricted tool session",
+		(request.customTools?.length ?? 0) > 0 && "kernel-defined tools",
+		Boolean(policy.effectiveAgent.advisor) && "an advisor",
+		Boolean(policy.effectiveAgent.prewalk) && "prewalk",
+	].filter(entry => typeof entry === "string");
+	if (unsupported.length > 0) {
+		throw new StructuredSubagentError(
+			"preflight",
+			`Agent "${policy.agent.name}" runs as an external ACP agent (\`${backend.command}\`), which cannot honour: ${unsupported.join(", ")}.`,
+		);
+	}
+	const executable = path.isAbsolute(backend.command) ? backend.command : $which(backend.command);
+	if (!executable) {
+		throw new StructuredSubagentError(
+			"preflight",
+			`Agent "${policy.agent.name}" needs \`${backend.command}\` on PATH to run as an external ACP agent.`,
+		);
+	}
+	return await runAcpSubagent({ backend, executable, options, session: request.session });
+}
+
+/**
  * Run this subagent in a visible HerdR pane when the spawn asks for one, or
  * return undefined to keep the native in-process backend.
  *
@@ -1185,12 +1227,15 @@ export async function runStructuredSubagent(request: StructuredSubagentRequest):
 			deferredCleanup = completion;
 		};
 		baseOptions.planReference = await loadPlanReference(request, policy);
-		// Execution backend selection. The pane backend is an alternative to the
-		// native in-process session, chosen only after policy, artifacts, and the
-		// id are resolved, so both backends see exactly the same decisions.
-		const paneResult = await runPaneBackendIfRequested({ request, policy, options: baseOptions, id });
+		// Execution backend selection. An external ACP agent and the pane backend
+		// are alternatives to the native in-process session, chosen only after
+		// policy, artifacts, and the id are resolved, so every backend sees
+		// exactly the same decisions.
+		const backendResult =
+			(await runAcpBackendIfRequested({ request, policy, options: baseOptions })) ??
+			(await runPaneBackendIfRequested({ request, policy, options: baseOptions, id }));
 		let isolationContext: IsolationContext | null = null;
-		if (!paneResult && policy.isIsolated) {
+		if (!backendResult && policy.isIsolated) {
 			try {
 				isolationContext = await prepareIsolationContext(request.session.cwd);
 			} catch (error) {
@@ -1214,8 +1259,8 @@ export async function runStructuredSubagent(request: StructuredSubagentRequest):
 				: undefined;
 		let result: SingleResult;
 		try {
-			if (paneResult) {
-				result = paneResult;
+			if (backendResult) {
+				result = backendResult;
 				onSubprocessResult?.(result);
 			} else if (!isolationContext) {
 				result = await runSubprocess(baseOptions);
