@@ -251,6 +251,7 @@ export async function runAcpSubagent(args: {
 			"token cost is billed and accounted by the external agent, not by omp",
 			...notes,
 		];
+		if (fields.error && !output.trim()) disclosures.unshift(fields.error);
 		if (stderrTail.text.trim() && fields.exitCode !== 0) {
 			disclosures.push("--- agent stderr (tail) ---", stderrTail.text.trim());
 		}
@@ -264,7 +265,7 @@ export async function runAcpSubagent(args: {
 			...(options.description ? { description: options.description } : {}),
 			exitCode: fields.exitCode,
 			output,
-			stderr: disclosures.join("\n"),
+			stderr: !agentInfo && fields.error ? fields.error : disclosures.join("\n"),
 			truncated: false,
 			durationMs: Date.now() - startedAt,
 			tokens: usageTokens,

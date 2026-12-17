@@ -6,6 +6,7 @@ import type { AgentTool } from "@oh-my-pi/pi-agent-core";
 import { parseAgentFields } from "@oh-my-pi/pi-coding-agent/discovery/helpers";
 import { runAcpSubagent } from "@oh-my-pi/pi-coding-agent/task/acp/backend";
 import type { ExecutorOptions } from "@oh-my-pi/pi-coding-agent/task/executor";
+import { formatTaskResultSummary } from "@oh-my-pi/pi-coding-agent/task/result-summary";
 import type { AcpAgentBackend } from "@oh-my-pi/pi-coding-agent/task/types";
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
 
@@ -117,6 +118,7 @@ describe("external ACP agent backend", () => {
 			const result = await run("lookup", { backend: { ...backend, effort } });
 			expect(result.exitCode).toBe(1);
 			expect(result.error).toContain("blocks slow:low");
+			expect(formatTaskResultSummary(result, { totalDurationMs: result.durationMs })).toContain("blocks slow:low");
 		}
 		expect(vaultCalls).toEqual([]);
 		expect((await run("report", { backend: { ...backend, effort: "high" } })).output).toContain("thinking=high");
