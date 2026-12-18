@@ -9,8 +9,8 @@
 # disabled so an API key inherited from the shell environment (e.g. FIREWORKS_API_KEY from
 # ~/.zshenv) can never become the silently selected default. With no login yet, no model
 # resolves and the TUI shows the pending-login state instead of a paid fallback.
-# Generated from ~/Code/omp-fork/packages/catalog/src/models.json: 87 catalog providers
-# - 10 allowed (abliteration, anthropic, elevenlabs, local, openai-codex, opencode-go, openrouter, refuseless, typesafe, web) + 3 keyless local discoverables = 80 denied ids.
+# Generated from ~/Code/omp-fork/packages/catalog/src/models.json: 90 catalog providers
+# - 10 allowed (abliteration, anthropic, elevenlabs, local, openai-codex, opencode-go, openrouter, refuseless, typesafe, web) + 3 keyless local discoverables = 83 denied ids.
 disabledProviders:
   - aiand
   - aimlapi
@@ -28,6 +28,7 @@ disabledProviders:
   - cloudflare-workers-ai
   - commandcode
   - coralbricks
+  - coralbricks-subscription
   - coreweave
   - cursor
   - deepinfra
@@ -40,6 +41,7 @@ disabledProviders:
   - gitlab-duo-agent
   - gmi-cloud
   - google
+  - google-ai-ultra
   - google-vertex
   - groq
   - helmcode
@@ -71,6 +73,7 @@ disabledProviders:
   - sambanova
   - scaleway
   - snowflake
+  - stencil
   - stepfun
   - synthetic
   - together
