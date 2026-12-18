@@ -16,14 +16,14 @@
         {
           "label": "models opencode-go non-empty",
           "args": ["models", "opencode-go"],
-          "mustMatch": ["^opencode-go \\([1-9][0-9]*\\)"],
+          "mustMatch": ["^(opencode-go|OpenCode Go) \\([1-9][0-9]*\\)"],
           "mustNotMatch": ["No models matching"]
         },
         {
           "label": "models opencode-zen empty",
           "args": ["models", "opencode-zen"],
           "mustMatch": ["No models matching"],
-          "mustNotMatch": ["^opencode-zen \\([0-9]+\\)"]
+          "mustNotMatch": ["^(opencode-zen|OpenCode Zen) \\([0-9]+\\)"]
         }
       ]
     },
