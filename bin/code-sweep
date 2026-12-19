@@ -74,6 +74,8 @@ SECRET_ALLOW = {".env.example", ".env.sample", ".env.template", ".env.dist"}
 ARCHIVE_MARKER = re.compile(r"repository was archived", re.I)
 GITHUB_URL = re.compile(r"github\.com[:/]([^/]+)/(.+?)(?:\.git)?/?$")
 GIT_ENV = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "/usr/bin/false", "LC_ALL": "C"}
+# gitleaks uses every core by default; two keep the machine responsive during a large first push.
+GITLEAKS_ENV = {**GIT_ENV, "GOMAXPROCS": "2"}
 
 
 class GitError(RuntimeError):
@@ -460,7 +462,7 @@ def gate(root: Path, unit: Unit, exclude: List[str], ignore: Optional[Path] = No
                 return f"gate error: {ignore} has non-fingerprint entries (only <sha40>:<path>:<rule>:<line>): {bad[:3]}"
             cmd += ["--gitleaks-ignore-path", str(ignore)]
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=900, env=GIT_ENV,
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=900, env=GITLEAKS_ENV,
                                   stdin=subprocess.DEVNULL)
         except (OSError, subprocess.TimeoutExpired) as exc:
             return f"gate error (gitleaks): {exc}"

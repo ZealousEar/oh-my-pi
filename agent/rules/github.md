@@ -1,6 +1,6 @@
 ---
 name: github
-description: Commits are reported with their pushed/LOCAL ONLY status; pushes happen only on explicit request and only through the code-sweep gate; agent worktrees get named branches; GitHub-facing prose goes to the pr-writing agent.
+description: Commits are reported with their pushed/LOCAL ONLY status; pushes happen only on explicit request and only through the code-sweep gate; ad-hoc gitleaks scans run with GOMAXPROCS=2 over the outgoing range only; agent worktrees get named branches; GitHub-facing prose goes to the pr-writing agent.
 alwaysApply: true
 ---
 
@@ -33,6 +33,16 @@ Anyone can read a public repo, and a push there can't be taken back. This includ
 - Pass `--allow-public` (together with `--yes`) only after the user has confirmed in this conversation that they have seen the preview and know the repo is PUBLIC. Get a separate confirmation for each repo and each branch. Approval for a private push or an earlier preview doesn't count.
 - The public gate is stricter and is a hard block: blobs over 10 MB; archives, databases, dumps, logs and IDE/agent state (`.cursor/`, `.claude/`, `.obsidian/`, `.omp/`); local home paths and private vault paths in added lines. gitleaks findings always block, and reviewed ignores are never applied. Fix the content and show a new preview. NEVER bypass the gate.
 - Bulk `sweep --apply --include-public` never pushes scratch branches (`wt/*`, `rescue/*`, `wip/*`, `worktree-*`) or `cursor: empty commit` commits. Each of those needs its own preview, confirmation, and `push --allow-public --yes <branch>`.
+
+### Running gitleaks yourself
+
+gitleaks uses every core by default. On 2026-12-19 an agent's `gitleaks dir` over a 7.2 GB working tree held 8+ cores at ~810% CPU for 300 s, then timed out.
+
+- Every gitleaks run you start MUST be prefixed `GOMAXPROCS=2`.
+- Scan ONLY the outgoing range: `GOMAXPROCS=2 gitleaks git <repo> --log-opts "<ref> --not --remotes" --no-banner --redact </dev/null`. With no remote, the outgoing range is the full history of `<ref>`.
+- To check changes before committing, scan only what is staged: `GOMAXPROCS=2 gitleaks git <repo> --pre-commit --staged --no-banner --redact </dev/null`.
+- NEVER run `gitleaks dir` on a repo, a working tree or a home/vault folder, and NEVER run `gitleaks git` without `--log-opts` on a repo that has a remote.
+- This covers scans you run directly. The push gate already scans the outgoing range with `GOMAXPROCS=2`; NEVER run your own scan in place of the gate.
 
 ## 3. Worktrees for campaigns, hill-climbs and lanes
 
