@@ -4,6 +4,10 @@ Dated configuration decisions for the fork channels (`ompd` = profile daily-fork
 
 `~/.omp/profiles/<profile>/agent/config.yml` is not in git: `launchers/install.sh` seeds it from `launchers/profile-seed/config.yml` only when it is missing. Entries therefore record its values. `fork-release` and `install.sh` never rewrite a profile `config.yml`, `models.yml` or `config/fork-overlay.yml`. The `launchers/fork/must-keep.json` probes make `fork-check` and `fork-release` fail when a new ompd stops honouring a setting listed there.
 
+## 2026-12-19: `/ompd-update` checks backup and publication instead of pushing
+
+Owner decision (2026-12-19): the release confirmation in `/ompd-update` step 6 no longer implies a push. Step 8 used to push `fork/stack-<ver>` straight to `fork`, tag and force-push `main`, and push the layer; it now checks `fork/stack-<ver>` (local `rev-parse` against live `ls-remote --exit-code`) on `box`, `fork` and `backup`, and `profile/daily-fork` on the layer's `box` and `origin`, and reports each ref × remote as verified, mismatched, missing or unknown. For the fork ref only, `merge-base --is-ancestor` checks whether the local and remote tips include the installed `sourceCommit`. Exit 0 means yes, 1 means no, and anything else is unknown. It runs even when ompd is already current. GitHub pushes happen only on explicit request through `bin/code-sweep push`, with the public preview and a per-repo, per-branch confirmation. Rule: `agent/rules/github.md` § 2.
+
 ## 2026-12-19: capped ad-hoc gitleaks scans
 
 Owner decision (2026-12-19), after an agent's `gitleaks dir` over the 7.2 GB CareerMode tree held ~810% CPU until its 300 s timeout: when agents run gitleaks themselves, they prefix it with `GOMAXPROCS=2` and scan only the outgoing range (`gitleaks git --log-opts "<ref> --not --remotes"`), or the staged changes before a commit (`--pre-commit --staged`). `gitleaks dir` on repos, working trees and home/vault folders is forbidden. The `code-sweep` gate keeps scanning the outgoing range and now runs gitleaks with `GOMAXPROCS=2` too (`GITLEAKS_ENV` in `bin/code-sweep`). Rule: `agent/rules/github.md` § 2 "Running gitleaks yourself".
