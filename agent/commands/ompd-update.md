@@ -50,9 +50,14 @@ inside `~/Code/omp-fork` or `~/.omp/profile-layer`.
    - Refs: `<ver>` = target tag without `v`. Fork: `refs/heads/fork/stack-<ver>` in `~/Code/omp-fork`.
      Layer: `refs/heads/profile/daily-fork` in `~/.omp/profile-layer`.
    - Local: `git -C <checkout> rev-parse --verify <ref>` (full SHA).
-   - Remote: `git -C <checkout> ls-remote --exit-code <remote> <ref>` for the fork ref on `box` (manual bare
+   - Remote: `git -C <checkout> ls-remote --exit-code <remote> <ref>` for the fork ref on `box` (private bare
      backup), `fork` (public GitHub) and `backup` (private GitHub, when configured), and for the layer ref on
-     the layer's `box` (bare backup) and `origin`.
+     the layer's `box` (bare backup, synced hourly for `profile/daily-fork` only) and `origin`.
+   - Fork `box` is refreshed by an hourly job that pushes every committed `refs/heads/*` under the same name,
+     fast-forward only (no tags, force or deletions). A new ref arrives only at the next successful hourly
+     run while the Mac can reach `box`, and a diverged one stays at its old tip and fails that run, so only
+     the live check above counts as backed up; inspect a divergence by hand. The job installs no binaries,
+     restarts nothing and never pushes to GitHub, and step 8 never waits for it or pushes to `box` itself.
    - Classify each ref × remote by full SHA: **verified** (equal), **mismatched** (show both SHAs),
      **missing** (exit 2), **unknown** (remote unconfigured or unreachable; state which in your own words,
      without quoting transport error output).
