@@ -65,7 +65,7 @@ PUBLIC_BLOCK_DIRS = {".cursor", ".claude", ".obsidian", ".omp"}
 PUBLIC_SCRATCH_BRANCHES = ["wt/*", "rescue/*", "wip/*", "worktree-*"]
 EMPTY_CURSOR = re.compile(r"cursor: empty commit", re.I)
 # Built from pieces so this file does not trip its own scan.
-PRIVATE_PATH = re.compile("/" + r"Users/[^/\s]+/" + "|" + r"C:\\" + r"Users\\" + "|" + "Obsidian" + r"\s" + "Vault"
+PRIVATE_PATH = re.compile("/" + r"(?:Users|home)/[^/\s]+/" + "|" + r"C:\\" + r"Users\\" + "|" + "Obsidian" + r"\s" + "Vault"
                           + "|" + "Library/Mobile" + r"\s" + "Documents")
 # Reviewed false positives: one file per repo (<owner>__<name>), exact gitleaks fingerprints only.
 IGNORE_DIR = Path.home() / ".config/code-sweep/gitleaksignore"
@@ -86,6 +86,8 @@ def run(args: List[str], cwd: Optional[Path] = None, timeout: int = 120, stdin: 
     try:
         proc = subprocess.run(args, cwd=cwd, input=stdin, capture_output=True, text=True,
                               timeout=timeout, env=GIT_ENV, errors="replace")
+    except FileNotFoundError as exc:
+        raise GitError(f"{args[0]} not found on PATH") from exc
     except subprocess.TimeoutExpired as exc:
         raise GitError(f"{' '.join(args[:3])}: timed out after {timeout}s") from exc
     if proc.returncode != 0:
@@ -618,6 +620,8 @@ def save(text: str, repos: List[Repo], latest: bool = True) -> Path:
 
 
 def notify(repos: List[Repo]) -> None:
+    if sys.platform != "darwin":
+        return
     pending = [r for r in repos if r.status == "ok" and r.units]
     local = [r for r in repos if r.status == "no-remote" and r.unpushed]
     if not pending and not local:
@@ -637,14 +641,15 @@ def github_owner() -> str:
     try:
         return run(["gh", "api", "user", "-q", ".login"], timeout=30).strip()
     except GitError as exc:
-        sys.exit(f"code-sweep: cannot resolve the GitHub owner via gh ({exc}); set CODE_SWEEP_OWNER")
+        sys.exit(f"code-sweep: cannot resolve the GitHub owner ({exc}); install gh and run 'gh auth login', "
+                 "or set CODE_SWEEP_OWNER for owner lookup only")
 
 
 def require_gitleaks() -> None:
     try:
         run(["gitleaks", "version"], timeout=20)
     except (GitError, OSError):
-        sys.exit("code-sweep: gitleaks is required for the push gate (brew install gitleaks)")
+        sys.exit("code-sweep: gitleaks is required for the push gate; install it on PATH")
 
 
 def apply_repo(repo: Repo) -> None:
@@ -794,9 +799,12 @@ def main() -> int:
                       help="required with --yes for a PUBLIC repo, after the user confirmed the public preview")
     push.add_argument("--dry-run", action="store_true", help="show the plan (public preview for public repos); never push")
     args = parser.parse_args()
-    if args.cmd == "push":
-        return cmd_push(args)
-    return cmd_sweep(args)
+    try:
+        if args.cmd == "push":
+            return cmd_push(args)
+        return cmd_sweep(args)
+    except GitError as exc:
+        sys.exit(f"code-sweep: {exc}")
 
 
 if __name__ == "__main__":
