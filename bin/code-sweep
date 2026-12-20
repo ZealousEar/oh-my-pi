@@ -185,7 +185,7 @@ def worktrees(root: Path) -> List[dict]:
 
 def exclusion_shas(root: Path, remote: Optional[str]) -> List[str]:
     """Commits already on `remote`: its remote-tracking refs plus its peeled tags present locally.
-    Only the target remote counts: a commit on another remote (box, say) is still unpushed here and
+    Only the target remote counts: a commit on another remote (a backup, say) is still unpushed here and
     still goes through the gate. No remote named: every remote-tracking ref."""
     scope = f"refs/remotes/{remote}" if remote else "refs/remotes"
     shas = set(git(root, "for-each-ref", "--format=%(objectname)", scope).split())

@@ -50,14 +50,12 @@ inside `~/Code/omp-fork` or `~/.omp/profile-layer`.
    - Refs: `<ver>` = target tag without `v`. Fork: `refs/heads/fork/stack-<ver>` in `~/Code/omp-fork`.
      Layer: `refs/heads/profile/daily-fork` in `~/.omp/profile-layer`.
    - Local: `git -C <checkout> rev-parse --verify <ref>` (full SHA).
-   - Remote: `git -C <checkout> ls-remote --exit-code <remote> <ref>` for the fork ref on `box` (private bare
-     backup), `fork` (public GitHub) and `backup` (private GitHub, when configured), and for the layer ref on
-     the layer's `box` (bare backup, synced hourly for `profile/daily-fork` only) and `origin`.
-   - Fork `box` is refreshed by an hourly job that pushes every committed `refs/heads/*` under the same name,
-     fast-forward only (no tags, force or deletions). A new ref arrives only at the next successful hourly
-     run while the Mac can reach `box`, and a diverged one stays at its old tip and fails that run, so only
-     the live check above counts as backed up; inspect a divergence by hand. The job installs no binaries,
-     restarts nothing and never pushes to GitHub, and step 8 never waits for it or pushes to `box` itself.
+   - Remote: `git -C <checkout> ls-remote --exit-code <remote> <ref>` for the fork ref on `fork` (public
+     GitHub), `backup` (private GitHub, when configured) and each private backup remote the owner's private
+     rules name, and for the layer ref on `origin` and each such private backup remote of the layer.
+   - A private backup remote is fed by its own job, described in those private rules. Only the live check
+     above counts as backed up; inspect a divergence by hand. Step 8 never waits for that job and never
+     pushes to a private backup remote itself.
    - Classify each ref × remote by full SHA: **verified** (equal), **mismatched** (show both SHAs),
      **missing** (exit 2), **unknown** (remote unconfigured or unreachable; state which in your own words,
      without quoting transport error output).
@@ -66,7 +64,7 @@ inside `~/Code/omp-fork` or `~/.omp/profile-layer`.
      the release. For the local tip and each remote SHA, run
      `git -C ~/Code/omp-fork merge-base --is-ancestor <sourceCommit> <sha>`: exit 0 → yes, 1 → no, missing
      objects or any other exit → unknown.
-   - Report the `omp-channels --verify` layer line as layer status, `box` as backup and GitHub as
+   - Report the `omp-channels --verify` layer line as layer status, private backup remotes as backup and GitHub as
      publication, each on its own line.
    - Push to GitHub only when the owner asks for it in this conversation, through
      `~/.omp/profile-layer/bin/code-sweep push --repo <checkout> --remote <remote> <branch>`. Public (`fork`,
