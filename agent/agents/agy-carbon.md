@@ -1,6 +1,6 @@
 ---
 name: agy-carbon
-description: Google Antigravity, Gemini 4 Carbon at high. Independent checker/reviewer of another agent's code or mockups; re-executes checks, never trusts the author's report. One turn, self-contained brief.
+description: Google Antigravity, Gemini 4 Carbon at high. Independent checker/reviewer of another agent's code or mockups; re-executes checks, never trusts the author's report. Self-contained brief; stays idle after a turn and takes follow-up messages. Uses its own shell and file tools; omp lends it only read, grep and glob.
 acp:
   command: agy
   args: [acp]

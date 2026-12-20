@@ -1,6 +1,6 @@
 ---
 name: agy-carbon-med
-description: Google Antigravity, Gemini 4 Carbon at medium. Lighter checks: screenshots against a stated expectation, prose and link checks. One turn, self-contained brief.
+description: Google Antigravity, Gemini 4 Carbon at medium. Lighter checks: screenshots against a stated expectation, prose and link checks. Self-contained brief; stays idle after a turn and takes follow-up messages. Uses its own shell and file tools; omp lends it only read, grep and glob.
 acp:
   command: agy
   args: [acp]
