@@ -20,7 +20,6 @@ A commit is not a push. Work that is committed but never pushed has sat unseen f
 ## 2. Pushing
 
 - NEVER push unless the user explicitly asks for it in this conversation ("push", "push to gh", "sync to gh", "save to gh", or similar). Committing, even "commit everything", is not a request to push.
-- Exception: the bare repos on box, the person's own server on the tailnet, are not pushes in the sense of this rule. That is the `box` remote on the Mac (`box:git/<name>.git`, made by `box-remote`) and, on box itself, `origin` of `~/src/<name>` and its worktrees in `~/wt/` (`~/git/<name>.git`, made by `offload`). Pushing to them needs no request and does not go through `code-sweep`. The gate covers every remote outside the tailnet.
 - When asked, push ONLY through the gate: `~/.omp/profile-layer/bin/code-sweep push --repo <path> [REF…]`. It refuses to run without `--yes`, which you pass only on that explicit request. It scans the outgoing range with gitleaks, checks blob sizes and secret-looking paths, fails closed, and never force-pushes. NEVER use bare `git push`, `git push --force` or `gh repo sync`.
 - When the gate blocks a ref, report the reason it printed and stop. NEVER work around it by editing history, bypassing hooks, or pushing by hand.
 - Creating a GitHub repository (`code-sweep sweep --create-remote <repo>`, `gh repo create`) needs its own explicit confirmation, and the repository MUST be private.
