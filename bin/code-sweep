@@ -26,6 +26,9 @@ PUBLIC repos (and unknown visibility) get a stricter gate: blobs > 10 MB, archiv
 paths, local home or vault paths in added lines; gitleaks ignores are never applied. `push` on a public
 repo prints a PUBLIC PUSH PREVIEW and pushes only with --allow-public --yes; bulk sweeps never push
 scratch branches (wt/, rescue/, wip/, worktree-) or 'cursor: empty commit' commits to public repos.
+In a GitHub fork, commits contained in release tags that are live on its public parent repo skip the
+public-only checks, since anyone can already read them. gitleaks, the 50 MB limit and the secret-looking
+paths still cover the whole range.
 """
 from __future__ import annotations
 
@@ -158,6 +161,7 @@ class Repo:
     units: List[Unit] = field(default_factory=list)
     eligible: bool = False
     remote: str = "origin"
+    parent: str = ""  # slug of the repo this one is a GitHub fork of
 
 
 # ---------------------------------------------------------------- per-repo analysis
@@ -183,6 +187,39 @@ def worktrees(root: Path) -> List[dict]:
     return out
 
 
+def remote_tag_commits(root: Path, remote: str) -> List[str]:
+    """Commits the tags live on `remote` peel to, as far as they are present locally."""
+    tags: Dict[str, str] = {}
+    for line in git(root, "ls-remote", "--tags", remote, timeout=90).splitlines():
+        sha, _, name = line.partition("\t")
+        base = name[:-3] if name.endswith("^{}") else name
+        if name.endswith("^{}") or base not in tags:
+            tags[base] = sha
+    if not tags:
+        return []
+    check = git(root, "cat-file", "--batch-check=%(objectname) %(objecttype)",
+                stdin="\n".join(sorted(set(tags.values()))) + "\n")
+    return [line.split()[0] for line in check.splitlines() if line.endswith(" commit")]
+
+
+def published_shas(root: Path, repo: Repo) -> List[str]:
+    """Release commits of the public repo this one is a fork of. Empty, so nothing is exempt, unless GitHub
+    confirms the parent and its visibility and a local remote points at it."""
+    if not repo.parent:
+        return []
+    meta = gh_json(["repo", "view", repo.parent, "--json", "visibility"])
+    if meta is None or meta.get("visibility", "").lower() != "public":
+        return []
+    try:
+        for remote in git(root, "remote").split():
+            match = GITHUB_URL.search(git(root, "remote", "get-url", remote).strip())
+            if match and f"{match.group(1)}/{match.group(2)}".lower() == repo.parent.lower():
+                return remote_tag_commits(root, remote)
+    except GitError:
+        pass
+    return []
+
+
 def exclusion_shas(root: Path, remote: Optional[str]) -> List[str]:
     """Commits already on `remote`: its remote-tracking refs plus its peeled tags present locally.
     Only the target remote counts: a commit on another remote (a backup, say) is still unpushed here and
@@ -190,17 +227,7 @@ def exclusion_shas(root: Path, remote: Optional[str]) -> List[str]:
     scope = f"refs/remotes/{remote}" if remote else "refs/remotes"
     shas = set(git(root, "for-each-ref", "--format=%(objectname)", scope).split())
     if remote:
-        tags: Dict[str, str] = {}
-        for line in git(root, "ls-remote", "--tags", remote, timeout=90).splitlines():
-            sha, _, name = line.partition("\t")
-            base = name[:-3] if name.endswith("^{}") else name
-            if name.endswith("^{}") or base not in tags:
-                tags[base] = sha
-        candidates = sorted(set(tags.values()) - shas)
-        if candidates:
-            check = git(root, "cat-file", "--batch-check=%(objectname) %(objecttype)",
-                        stdin="\n".join(candidates) + "\n")
-            shas |= {line.split()[0] for line in check.splitlines() if line.endswith(" commit")}
+        shas |= set(remote_tag_commits(root, remote))
     return sorted(shas)
 
 
@@ -302,12 +329,15 @@ def analyse(path: Path, owner: str, fetch: bool, only_refs: Optional[List[str]] 
         if match.group(1).lower() != owner.lower():
             repo.status, repo.reason = "skipped", f"{remote} owned by {match.group(1)}, not {owner}"
             return repo
-        meta = gh_json(["repo", "view", repo.slug, "--json", "visibility,isArchived,isFork,defaultBranchRef"])
+        meta = gh_json(["repo", "view", repo.slug, "--json", "visibility,isArchived,parent,defaultBranchRef"])
         if meta is None:
             repo.status, repo.reason = "skipped", f"{repo.slug} not found on GitHub (or gh failed)"
             return repo
         repo.visibility = meta.get("visibility", "").lower()
         repo.archived = bool(meta.get("isArchived"))
+        parent = meta.get("parent") or {}
+        if parent:
+            repo.parent = f"{(parent.get('owner') or {}).get('login', '')}/{parent.get('name', '')}"
         repo.default = (meta.get("defaultBranchRef") or {}).get("name") or ""
         readme = path / "README.md"
         if repo.archived:
@@ -385,8 +415,20 @@ def range_files(root: Path, unit: Unit, exclude: List[str]) -> List[str]:
     return sorted({line for line in out.splitlines() if line})
 
 
-def public_problems(root: Path, unit: Unit, exclude: List[str], paths: Dict[str, str]) -> List[str]:
+def range_objects(root: Path, unit: Unit, exclude: List[str]) -> Dict[str, str]:
+    """Every named object (blob or tree) in the outgoing range: sha -> path."""
+    tips, stdin = range_args(unit, exclude)
+    paths: Dict[str, str] = {}
+    for line in git(root, "rev-list", "--objects", "--stdin", *tips, stdin=stdin, timeout=300).splitlines():
+        sha, _, name = line.partition(" ")
+        if name:
+            paths[sha] = name
+    return paths
+
+
+def public_problems(root: Path, unit: Unit, exclude: List[str]) -> List[str]:
     """Extra checks for public repos: dump/IDE paths, 10 MB blobs, local or vault paths in added lines."""
+    paths = range_objects(root, unit, exclude)
     problems = []
     for name in sorted(set(paths.values())):
         base = name.rsplit("/", 1)[-1]
@@ -413,21 +455,17 @@ def public_problems(root: Path, unit: Unit, exclude: List[str], paths: Dict[str,
     return problems
 
 
-def gate(root: Path, unit: Unit, exclude: List[str], ignore: Optional[Path] = None, public: bool = True) -> str:
+def gate(root: Path, unit: Unit, exclude: List[str], ignore: Optional[Path] = None, public: bool = True,
+         published: Optional[List[str]] = None) -> str:
     """'ok' or the reason the unit's outgoing range may not be pushed. Fails closed.
 
-    `public` adds the public checks and never applies reviewed gitleaks ignores."""
+    `public` adds the public checks and never applies reviewed gitleaks ignores. Commits contained in
+    `published` (see published_shas) skip those public checks only."""
     negs = [f"^{s}" for s in exclude]
-    stdin = "\n".join(negs) + "\n"
     try:
-        objects = git(root, "rev-list", "--objects", "--stdin", unit.sha, stdin=stdin, timeout=300)
+        paths = range_objects(root, unit, exclude)
     except GitError as exc:
         return f"gate error (rev-list): {exc}"
-    paths: Dict[str, str] = {}
-    for line in objects.splitlines():
-        sha, _, name = line.partition(" ")
-        if name:
-            paths[sha] = name
     problems = []
     for name in sorted(set(paths.values())):
         base = name.rsplit("/", 1)[-1]
@@ -445,7 +483,7 @@ def gate(root: Path, unit: Unit, exclude: List[str], ignore: Optional[Path] = No
                 problems.append(f"blob {paths.get(parts[0], parts[0])} is {int(parts[2]) // 2**20} MB")
     if public:
         try:
-            problems += public_problems(root, unit, exclude, paths)
+            problems += public_problems(root, unit, exclude + (published or []))
         except GitError as exc:
             return f"gate error (public checks): {exc}"
     with tempfile.TemporaryDirectory() as tmp:
@@ -498,6 +536,7 @@ def block_public_scratch(root: Path, repo: Repo, exclude: List[str]) -> None:
 def public_preview(repo: Repo) -> str:
     root = Path(repo.path)
     exclude = exclusion_shas(root, repo.remote)
+    published = published_shas(root, repo)
     url = git(root, "remote", "get-url", repo.remote).strip()
     bar = "!" * 72
     out = [bar, f"PUBLIC PUSH PREVIEW: {url}  ({repo.visibility or 'visibility unknown'}: anyone can read this)", bar]
@@ -506,6 +545,10 @@ def public_preview(repo: Repo) -> str:
         out.append(f"GitHub Pages is ON (source {pages.get('source')}): pushes may publish a site at {pages.get('html_url')}")
     for unit in repo.units:
         out.append(f"\n{unit.kind} {unit.ref} -> {repo.remote}/{unit.target}  ({unit.unpushed} commits)  {unit.note}")
+        own = count_unpushed(root, unit.sha, exclude + published) if published else unit.unpushed
+        if own != unit.unpushed:
+            out.append(f"  {unit.unpushed - own} of these commits are in public release tags of {repo.parent}: "
+                       f"public-only checks cover the other {own}")
         out += ["  commits:"] + [f"    {s}" for s in range_subjects(root, unit, exclude)]
         files = range_files(root, unit, exclude)
         out += [f"  files ({len(files)}):"] + [f"    {f}" for f in files[:200]]
@@ -517,7 +560,7 @@ def public_preview(repo: Repo) -> str:
         if pages and (unit.target == "gh-pages" or any(f.startswith("docs/") for f in files)):
             out.append("  WARNING: may touch the GitHub Pages source")
         if unit.kind != "BLOCKED" and not unit.gate:
-            unit.gate = gate(root, unit, exclude, None, public=True)
+            unit.gate = gate(root, unit, exclude, None, public=True, published=published)
         out.append(f"  public gate: {unit.gate or unit.note}")
     return "\n".join(out) + "\n"
 
@@ -656,12 +699,13 @@ def apply_repo(repo: Repo) -> None:
     root = Path(repo.path)
     exclude = exclusion_shas(root, repo.remote)
     public = is_public(repo)
+    published = published_shas(root, repo) if public and any(not u.gate for u in repo.units) else []
     for unit in repo.units:
         if unit.kind == "BLOCKED":
             unit.result = "skipped: " + unit.note
             continue
         if not unit.gate:
-            unit.gate = gate(root, unit, exclude, None if public else ignore_file(repo), public)
+            unit.gate = gate(root, unit, exclude, None if public else ignore_file(repo), public, published)
         if unit.gate != "ok":
             unit.result = "NOT PUSHED (gate)"
             continue
@@ -675,9 +719,10 @@ def gate_only(repo: Repo) -> None:
     root = Path(repo.path)
     exclude = exclusion_shas(root, repo.remote)
     public = is_public(repo)
+    published = published_shas(root, repo) if public else []
     for unit in repo.units:
         if unit.kind != "BLOCKED":
-            unit.gate = gate(root, unit, exclude, None if public else ignore_file(repo), public)
+            unit.gate = gate(root, unit, exclude, None if public else ignore_file(repo), public, published)
 
 
 def cmd_sweep(args: argparse.Namespace) -> int:

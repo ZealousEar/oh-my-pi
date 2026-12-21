@@ -4,6 +4,10 @@ Dated configuration decisions for the fork channels (`ompd` = profile daily-fork
 
 `~/.omp/profiles/<profile>/agent/config.yml` is not in git: `launchers/install.sh` seeds it from `launchers/profile-seed/config.yml` only when it is missing. Entries therefore record its values. `fork-release` and `install.sh` never rewrite a profile `config.yml`, `models.yml` or `config/fork-overlay.yml`. The `launchers/fork/must-keep.json` probes make `fork-check` and `fork-release` fail when a new ompd stops honouring a setting listed there.
 
+## 2026-12-21: the public gate exempts what upstream already published
+
+Owner decision (2026-12-21): upstream now tracks `.omp/robo` and `.omp/skills`, so the public gate blocked every fork stack from v19.8.7 on. In `bin/code-sweep`, commits contained in release tags live on the public parent repo of a GitHub fork skip the public-only checks (blocked paths, 10 MB blobs, local paths). GitHub must confirm the parent and its visibility; otherwise nothing is exempt. gitleaks, the 50 MB limit and secret-looking paths still cover the whole range, and private repos are gated as before. The preview states how many commits are exempt.
+
 ## 2026-12-21: Bun 1.5.0 for fork builds
 
 Owner decision (2026-12-21): `launchers/fork/fork.conf` `BUN` moves from 1.4.4 to 1.5.0 (`~/.omp/toolchains/bun-1.5.0`, zip checked against the release's `SHASUMS256.txt`). Upstream v19.8.7 pins 1.5.0 for CI in `.bun-version` and dropped the suppressions on JavaScript text imports, so `bun check` 1.4.4 reports 8 false errors. `ompdev` stays on 1.4.4: upstream's floor is still `>=1.4.4`.
