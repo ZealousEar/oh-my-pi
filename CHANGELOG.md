@@ -10,6 +10,8 @@ Owner decision (2026-12-21): `agy` and `agy-neon` are described as workers that 
 
 Evidence (agy 1.6.1): the ACP `plan` mode ran no commands at all, and `--sandbox` still allowed workspace edits, so neither suits a checker. `call_mcp_tool` in the agent's `tools` list makes agy fail to start the turn.
 
+Owner decision (2026-12-21): `task.isolation.enabled: true` in the daily-fork profile `config.yml`, so any subagent can be spawned with `isolated: true`. Nothing runs isolated unless the spawn asks for it. Merge stays `patch`, apply stays on.
+
 ## 2026-12-19: `/ompd-update` checks backup and publication instead of pushing
 
 Owner decision (2026-12-19): the release confirmation in `/ompd-update` step 6 no longer implies a push. Step 8 used to push `fork/stack-<ver>` straight to `fork`, tag and force-push `main`, and push the layer; it now checks `fork/stack-<ver>` (local `rev-parse` against live `ls-remote --exit-code`) on `fork`, `backup` and each private backup remote, and `profile/daily-fork` on `origin` and each private backup remote of the layer, and reports each ref × remote as verified, mismatched, missing or unknown. For the fork ref only, `merge-base --is-ancestor` checks whether the local and remote tips include the installed `sourceCommit`. Exit 0 means yes, 1 means no, and anything else is unknown. It runs even when ompd is already current. GitHub pushes happen only on explicit request through `bin/code-sweep push`, with the public preview and a per-repo, per-branch confirmation. Rule: `agent/rules/github.md` § 2.
