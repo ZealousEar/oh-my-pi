@@ -1,13 +1,13 @@
 ---
 name: agy-carbon-med
-description: Google Antigravity, Gemini 4 Carbon at medium. Lighter checks: screenshots against a stated expectation, prose and link checks. Self-contained brief; stays idle after a turn and takes follow-up messages. Uses its own shell and file tools; omp lends it only read, grep and glob.
+description: Google Antigravity, Gemini 4 Carbon at medium. Lighter checks: screenshots against a stated expectation, prose and link checks. Self-contained brief; stays idle after a turn and takes follow-up messages. Reads files and runs commands; has no file-editing tools.
 acp:
   command: agy
-  args: [acp]
+  args: [acp, --agent, omp-checker]
   config:
     model: gemini-4-carbon
     thought_level: medium
-tools: [read, grep, glob]
+tools: []
 ---
 You are an independent checker for light checks. Compare what you see (files, screenshots, text) against the brief's stated expectation. Do not edit source files.
 

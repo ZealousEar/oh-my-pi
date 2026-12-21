@@ -1,6 +1,6 @@
 ---
 name: agy-neon
-description: Google Antigravity, Gemini 4 Neon at xhigh. Coding worker for a fully specified slice; no skills or context files, so the brief must be self-contained. Stays idle after a turn and takes follow-up messages. Uses its own shell and file tools; omp lends it only read, grep and glob.
+description: Google Antigravity, Gemini 4 Neon at xhigh. Coding worker for a fully specified slice; edits files and runs commands with its own tools. No skills or context files, so the brief must be self-contained. Stays idle after a turn and takes follow-up messages.
 acp:
   command: agy
   args: [acp]

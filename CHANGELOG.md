@@ -4,6 +4,12 @@ Dated configuration decisions for the fork channels (`ompd` = profile daily-fork
 
 `~/.omp/profiles/<profile>/agent/config.yml` is not in git: `launchers/install.sh` seeds it from `launchers/profile-seed/config.yml` only when it is missing. Entries therefore record its values. `fork-release` and `install.sh` never rewrite a profile `config.yml`, `models.yml` or `config/fork-overlay.yml`. The `launchers/fork/must-keep.json` probes make `fork-check` and `fork-release` fail when a new ompd stops honouring a setting listed there.
 
+## 2026-12-21: agy agents are labelled as what they are; checkers lose their edit tools
+
+Owner decision (2026-12-21): `agy` and `agy-neon` are described as workers that edit files. `agy-carbon` and `agy-carbon-med` start agy with `--agent omp-checker` (`launchers/agy/omp-checker.md`, linked into `~/.gemini/config/agents` by `launchers/agy/policy.py --install`), which has `read_file`, `run_command`, `manage_task` and `search_web` only. omp lends them no tools, because that agent has no MCP tool to reach them. Shell writes are still forbidden by instruction only.
+
+Evidence (agy 1.6.1): the ACP `plan` mode ran no commands at all, and `--sandbox` still allowed workspace edits, so neither suits a checker. `call_mcp_tool` in the agent's `tools` list makes agy fail to start the turn.
+
 ## 2026-12-19: `/ompd-update` checks backup and publication instead of pushing
 
 Owner decision (2026-12-19): the release confirmation in `/ompd-update` step 6 no longer implies a push. Step 8 used to push `fork/stack-<ver>` straight to `fork`, tag and force-push `main`, and push the layer; it now checks `fork/stack-<ver>` (local `rev-parse` against live `ls-remote --exit-code`) on `fork`, `backup` and each private backup remote, and `profile/daily-fork` on `origin` and each private backup remote of the layer, and reports each ref × remote as verified, mismatched, missing or unknown. For the fork ref only, `merge-base --is-ancestor` checks whether the local and remote tips include the installed `sourceCommit`. Exit 0 means yes, 1 means no, and anything else is unknown. It runs even when ompd is already current. GitHub pushes happen only on explicit request through `bin/code-sweep push`, with the public preview and a per-repo, per-branch confirmation. Rule: `agent/rules/github.md` § 2.

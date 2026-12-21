@@ -1,6 +1,6 @@
 ---
 name: agy
-description: Google Antigravity (Hydrogen medium). Group related work into one assignment with Goal, Success means and Stop when.
+description: Google Antigravity (Hydrogen medium). Worker; edits files and runs commands with its own tools. Group related work into one assignment with Goal, Success means and Stop when.
 acp:
   command: agy
   args: [acp]

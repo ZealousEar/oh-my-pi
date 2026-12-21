@@ -108,6 +108,17 @@ def install():
             json.dump(config, tmp, indent=2)
             tmp.write('\n')
         os.replace(tmp.name, path)
+    # The agy-carbon* omp agents start agy with `--agent omp-checker`.
+    agents = ROOT.parent / 'config' / 'agents'
+    agents.mkdir(parents=True, exist_ok=True)
+    checker = Path(__file__).resolve().with_name('omp-checker.md')
+    link = agents / checker.name
+    if link.is_symlink():
+        link.unlink()
+    if not link.exists():
+        link.symlink_to(checker)
+    elif link.read_text() != checker.read_text():
+        sys.exit(f'refusing to replace real file {link}')
 
 
 if __name__ == '__main__':
