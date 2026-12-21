@@ -2,6 +2,16 @@
 
 Final tree == 33ed76aea5. Built file-level from the squashed port; settings.ts/docs/settings.md split in two steps (core = pre-presets 925ffc71f6 version, presets = final). Other shared files (main.ts, settings modules, rpc wire, judgment) live wholesale in the core commit. Intermediate commits NOT type-checked.
 
+## Due at the next `/ompd-update` (owner decision 2026-12-21)
+`fork/stack-19.8.7` (r44) stays off GitHub; box holds it. Two things block the public gate, do both during the next sync:
+- Drop the old upstream changelog text that earlier rebases brought back: about 4,700 lines in
+  `packages/coding-agent/CHANGELOG.md` and `packages/tui/CHANGELOG.md`, most of it added by the replayed
+  `feat(ompd): upstream-release update notice …` and `feat(tui): show ompd wordmark …`. Keep only the fork's own
+  entries. Check: `git diff --stat <tag> HEAD -- '*CHANGELOG.md'` shows tens of lines, not thousands.
+- Let gitleaks in `bin/code-sweep` skip commits in the parent's live release tags (`published_shas`), as the
+  public-only checks do. Its 6 hits on v19.8.7 are all upstream's released commits; the fork's 48 scan clean.
+Then show a new PUBLIC PUSH PREVIEW and ask. Delete this section when done.
+
 ## 1024dcb0fa feat(core): fork settings modules, judgment engine and shared plumbing
 Per-feature settings modules (exec/extensibility/tools/task/browser/context settings)
 split out of config/settings.ts, the judgment decision engine (judgment/*),
