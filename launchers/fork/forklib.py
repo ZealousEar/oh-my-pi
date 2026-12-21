@@ -36,7 +36,7 @@ def load_conf() -> dict:
             if not sep or not re.fullmatch(r"[A-Z_][A-Z0-9_]*", key):
                 die(f"{CONF_FILE}: malformed line: {raw.rstrip()}")
             value = os.environ.get(f"FORK_{key}", value)
-            conf[key] = re.sub(r"\$\{(\w+)\}", lambda m: conf[m.group(1)], value)
+            conf[key] = re.sub(r"\$\{(\w+)\}", lambda m: conf[m.group(1)] if m.group(1) != "HOME" else os.path.expanduser("~"), value)
     return conf
 
 
