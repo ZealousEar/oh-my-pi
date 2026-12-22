@@ -6,9 +6,9 @@ Final tree == 33ed76aea5. Built file-level from the squashed port; settings.ts/d
 Never push `fork/stack-<ver>`: its history holds the owner's usage data (bd8d972d78), internal release notes in
 `AGENTS.md` (531f7b4ddb, 77ef3980c5) and old changelog text the gate blocks (b96024ec7c, 0989f273c4).
 Publish `ompd/<ver>` instead: one commit on the upstream tag with the stack's tree, minus
-`docs/investigations/2026-09-token-economics` and with upstream's `AGENTS.md`. First one: `ompd/19.8.9` (e16bd47805).
+`docs/investigations` and with upstream's `AGENTS.md`. First one: `ompd/19.8.9` (e16bd47805).
 `main` on the public fork is that same commit; moving it needs a force push, so ask the owner each time.
-Next sync: in the follow-up commit, delete the usage-data folder from the stack and add its path to `.gitignore`.
+Since da36bfef9e the stack no longer has the usage-data folder at its tip; `AGENTS.md` points to the research repo.
 The owner's copy is in `~/Code/ompd-usage-research`; the refs removed from GitHub are in
 `refs/archive/public-2026-12-22/` in the checkout.
 
