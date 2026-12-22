@@ -4,6 +4,10 @@ Dated configuration decisions for the fork channels (`ompd` = profile daily-fork
 
 `~/.omp/profiles/<profile>/agent/config.yml` is not in git: `launchers/install.sh` seeds it from `launchers/profile-seed/config.yml` only when it is missing. Entries therefore record its values. `fork-release` and `install.sh` never rewrite a profile `config.yml`, `models.yml` or `config/fork-overlay.yml`. The `launchers/fork/must-keep.json` probes make `fork-check` and `fork-release` fail when a new ompd stops honouring a setting listed there.
 
+## 2026-12-22: third-party skills need approval
+
+Owner decision (2026-12-22): agents read a third-party skill first and install it only after the owner approves the exact source. New rule `agent/rules/skill-installs.md`, always applied; `launchers/install.sh` links it into stock too. Reason: JFrog's LeaderboardCoup report on fake top-ranked skills on skills.sh.
+
 ## 2026-12-22: "show me" a file means Finder
 
 Owner decision (2026-12-22): "show me" a file on the Mac means reveal it in Finder; PDFs open in a viewer, and code or text files are not opened unless asked. New rule `agent/rules/show-files.md`, always applied.
