@@ -432,3 +432,14 @@ Files:
 - packages/tui/src/driver/index.ts
 - packages/tui/src/driver/output/writer.ts
 - packages/tui/test/driver-output/driver.test.ts
+
+## 40b9424b3b feat(ompd): keep saved prompts out of the large-paste menu
+On fork/stack-19.8.7. A paste that starts with the `<saved-prompt id v use>` tag (Herdr snippet bank, `promptText` in
+herdr-app `mods/mine-snippets/store.js`) becomes a text chip: no `paste.largeMenuThreshold` menu, no
+`paste.autoFileThreshold` file. The bank finds uses by that tag in the sent message, so keep the two in step.
+Must-keep check: test/input-controller-large-paste.test.ts ("stages a saved prompt …").
+
+Files:
+- packages/coding-agent/CHANGELOG.md
+- packages/coding-agent/src/modes/controllers/input-controller.ts
+- packages/coding-agent/test/input-controller-large-paste.test.ts
