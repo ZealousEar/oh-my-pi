@@ -4,6 +4,10 @@ Dated configuration decisions for the fork channels (`ompd` = profile daily-fork
 
 `~/.omp/profiles/<profile>/agent/config.yml` is not in git: `launchers/install.sh` seeds it from `launchers/profile-seed/config.yml` only when it is missing. Entries therefore record its values. `fork-release` and `install.sh` never rewrite a profile `config.yml`, `models.yml` or `config/fork-overlay.yml`. The `launchers/fork/must-keep.json` probes make `fork-check` and `fork-release` fail when a new ompd stops honouring a setting listed there.
 
+## 2026-12-22: skill installs ask first
+
+Owner decision (2026-12-22): back the `skill-installs` rule with a check. New extension `agent/extensions/skill-install-guard.ts` asks before a `bash` or `eval` call runs a known skill or plugin installer, and blocks it when nobody can answer (subagents, `-p`). Claude Code runs the same file as a `PreToolUse` hook. `launchers/install.sh` links it into stock too. It does not catch installers started from a script, or files copied into a skills folder.
+
 ## 2026-12-22: third-party skills need approval
 
 Owner decision (2026-12-22): agents read a third-party skill first and install it only after the owner approves the exact source. New rule `agent/rules/skill-installs.md`, always applied; `launchers/install.sh` links it into stock too. Reason: JFrog's LeaderboardCoup report on fake top-ranked skills on skills.sh.

@@ -194,7 +194,7 @@ for profile in daily-fork dev-fork; do
 	done
 done
 # Stock also gets the explicit native OpenCode command; other fork extensions remain isolated.
-for entry in commands/ompd-update.md rules/ompd-update.md rules/github.md rules/skill-installs.md extensions/opencode-free; do
+for entry in commands/ompd-update.md rules/ompd-update.md rules/github.md rules/skill-installs.md extensions/skill-install-guard.ts extensions/opencode-free; do
 	mkdir -p "$PROFILES/stock/agent/$(dirname "$entry")"
 	layer_link "$LAYER/agent/$entry" "$PROFILES/stock/agent/$entry"
 done
