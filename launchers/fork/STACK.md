@@ -1,6 +1,13 @@
-# ompd fork stack (fork/stack-18.11.0 on v18.11.0; previously fork/stack-18.6.1 on v18.6.1, synced 2026-10-15 via fork-sync)
+# ompd fork stack (fork/stack-19.8.10 on v19.8.10)
 
-Final tree == 33ed76aea5. Built file-level from the squashed port; settings.ts/docs/settings.md split in two steps (core = pre-presets 925ffc71f6 version, presets = final). Other shared files (main.ts, settings modules, rpc wire, judgment) live wholesale in the core commit. Intermediate commits NOT type-checked.
+Section titles name the commit subject; the hashes are from older stacks and change on every sync, so find a
+commit with `git log --grep`.
+
+## Removed on 2026-12-22 (commit "refactor(fork): remove six unused fork features")
+Semantic bash output pruning, bounded `find`, `recommend_skills`, the Herdr pane backend for built-in subagents,
+browser goal mode and desktop goal mode. Do not port them again. Their old commits are still in the stack, so a
+sync can conflict inside them: any resolution that applies is fine, because the removal commit deletes the code.
+Pre-removal tip: da36bfef9e.
 
 ## Publishing to the public fork (owner decision 2026-12-22)
 Never push `fork/stack-<ver>`: its history holds the owner's usage data (bd8d972d78), internal release notes in
@@ -119,23 +126,6 @@ Files:
 - packages/coding-agent/test/tools/bash-wall-cap.test.ts
 - packages/coding-agent/test/tools/eval-wall-cap.test.ts
 
-## 96b7237709 feat(reduction): semantic bash output pruning
-Judgment-backed pruning of bash output with protected spans and contract.
-Check: test/reduction/output-pruning.test.ts, test/tools/bash-output-pruning.test.ts.
-
-Files:
-- docs/tools/bash.md
-- packages/coding-agent/src/prompts/tools/bash-output-prune-needs-all.md
-- packages/coding-agent/src/prompts/tools/bash-output-prune-omit-criteria.md
-- packages/coding-agent/src/prompts/tools/bash-output-prune-omit.md
-- packages/coding-agent/src/prompts/tools/bash.md
-- packages/coding-agent/src/reduction/contract.ts
-- packages/coding-agent/src/reduction/output-pruning.ts
-- packages/coding-agent/src/reduction/protection.ts
-- packages/coding-agent/src/tools/bash.ts
-- packages/coding-agent/test/reduction/output-pruning.test.ts
-- packages/coding-agent/test/tools/bash-output-pruning.test.ts
-
 ## ca1d325ba3 feat(context): small-window compaction and semantic shake
 Compaction thresholds for small windows, semantic-shake keep decisions, task
 context reduction and session maintenance.
@@ -160,43 +150,6 @@ Files:
 - packages/coding-agent/test/reduction/task-context.test.ts
 - packages/coding-agent/test/session/semantic-shake.test.ts
 - packages/coding-agent/test/slash-commands/shake.test.ts
-
-## 5ac49c6632 feat(find): semantic and bounded find (jfind)
-Judgment-ranked find with bounded mode over named paths, excerpts and TUI rendering.
-Check: test/tools/jfind-bounded.test.ts, tui/test/find-render.test.ts.
-
-Files:
-- docs/tools/find.md
-- packages/coding-agent/src/prompts/tools/find-exists-criteria.md
-- packages/coding-agent/src/prompts/tools/find-exists-question.md
-- packages/coding-agent/src/prompts/tools/find-select-question.md
-- packages/coding-agent/src/prompts/tools/find.md
-- packages/coding-agent/src/tools/jfind/bounded.ts
-- packages/coding-agent/src/tools/jfind/excerpts.ts
-- packages/coding-agent/src/tools/jfind/index.ts
-- packages/coding-agent/src/tools/jfind/ranking.ts
-- packages/coding-agent/test/fixtures/find-bounded/handbook.txt
-- packages/coding-agent/test/fixtures/find-bounded/notes.md
-- packages/coding-agent/test/fixtures/find-bounded/spill.ts
-- packages/coding-agent/test/tools/jfind-bounded.test.ts
-- packages/tui/src/tools/find.ts
-- packages/tui/test/find-render.test.ts
-
-## 1bb1bd27a2 feat(skills): recommend_skills tool
-Skill relevance ranking (semantic, lexical fallback) exposed as recommend_skills.
-Check: test/skill-recommend.test.ts, test/tools/recommend-skills.test.ts.
-
-Files:
-- docs/tools/recommend_skills.md
-- packages/coding-agent/src/extensibility/skill-recommend.ts
-- packages/coding-agent/src/prompts/system/skill-recommend-applicable.md
-- packages/coding-agent/src/prompts/system/skill-recommend-fits-criteria.md
-- packages/coding-agent/src/prompts/system/skill-recommend-fits.md
-- packages/coding-agent/src/prompts/system/skill-recommend-select.md
-- packages/coding-agent/src/prompts/tools/recommend-skills.md
-- packages/coding-agent/src/tools/recommend-skills.ts
-- packages/coding-agent/test/skill-recommend.test.ts
-- packages/coding-agent/test/tools/recommend-skills.test.ts
 
 ## fa2ea46dc9 feat(task): herdr pane subagents and structured subagent results
 Herdr pane backend/CLI/preflight, structured subagent output, subagent tool policy.
@@ -457,12 +410,6 @@ Files:
 - packages/coding-agent/src/modes/controllers/live-command-controller.ts
 - packages/coding-agent/test/live/remote-route.test.ts
 - packages/coding-agent/test/modes/controllers/live-command-controller.test.ts
-
-## f70d15f59a fix(port): follow-ups after rebasing the fork stack onto v19.8.9
-`#buildCompletedResult` pruning in tools/bash.ts returns early for `programmatic` calls, next to upstream's own guard for output
-shaping. Check: test/tools/bash-output-pruning.test.ts ("hands a program the output unpruned").
-models.json conflicts (ElevenLabs commit): add the fork's `elevenlabs` provider to upstream's catalog with
-`encodeModelCatalog`; rules.json: `bun run gen:compat`.
 
 ## 3385ad3d31 docs(changelog): drop old upstream entries that rebases brought back
 Files: packages/coding-agent/CHANGELOG.md, packages/tui/CHANGELOG.md

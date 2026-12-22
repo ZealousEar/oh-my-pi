@@ -55,10 +55,10 @@
           "mustNotMatch": ["astra\\S* .*,(xhigh|max|persistent)\\b"]
         },
         {
-          "label": "models openrouter: no Astra above high, no Opus at max",
+          "label": "models openrouter: Astra Pro tops out at high",
           "args": ["models", "openrouter"],
-          "mustMatch": ["astra"],
-          "mustNotMatch": ["astra\\S* .*,(xhigh|max|persistent)\\b", "claude-opus-\\S+ .*,(max|persistent)\\b", "claude-fable-\\S+ .*,(xhigh|max|persistent)\\b"]
+          "mustMatch": ["astra-pro\\S* .* low,medium,high "],
+          "mustNotMatch": ["astra-pro\\S* .*,(xhigh|max|persistent)\\b"]
         }
       ]
     },
