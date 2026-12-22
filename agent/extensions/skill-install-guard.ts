@@ -1,9 +1,11 @@
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 
 // Asks the owner before a command installs or updates an agent skill or plugin (rules/skill-installs.md).
-// One file, two hosts:
+// One file, four hosts:
 //   omp          loads the default export as an extension
 //   Claude Code  runs `bun skill-install-guard.ts` as a PreToolUse hook on Bash (JSON on stdin)
+//   Codex        runs it with `--deny`: Codex ignores an "ask" decision and lets the command through
+//   OpenCode     ~/.config/opencode/plugins/skill-install-guard.ts imports `shellInstalls`
 // It catches the known installers when an agent uses them plainly. It is not a sandbox: a script that
 // runs an installer, or files copied into a skills folder, are left to the rule.
 
@@ -105,12 +107,15 @@ export default function skillInstallGuard(pi: ExtensionAPI): void {
 if (import.meta.main && process.argv[1]?.endsWith("skill-install-guard.ts")) {
 	const { tool_input } = (await Bun.stdin.json()) as { tool_input?: { command?: string } };
 	if (shellInstalls(tool_input?.command ?? "")) {
+		const deny = process.argv.includes("--deny");
 		console.log(
 			JSON.stringify({
 				hookSpecificOutput: {
 					hookEventName: "PreToolUse",
-					permissionDecision: "ask",
-					permissionDecisionReason: `This installs or updates a skill or plugin. Allow only if you know and trust the source. ${READ_FIRST}`,
+					permissionDecision: deny ? "deny" : "ask",
+					permissionDecisionReason: deny
+						? `BLOCKED: this installs or updates a skill or plugin, and Codex hooks cannot ask. If the owner approves, he runs the command himself in a terminal. ${READ_FIRST}`
+						: `This installs or updates a skill or plugin. Allow only if you know and trust the source. ${READ_FIRST}`,
 				},
 			}),
 		);

@@ -6,7 +6,7 @@ Dated configuration decisions for the fork channels (`ompd` = profile daily-fork
 
 ## 2026-12-22: skill installs ask first
 
-Owner decision (2026-12-22): back the `skill-installs` rule with a check. New extension `agent/extensions/skill-install-guard.ts` asks before a `bash` or `eval` call runs a known skill or plugin installer, and blocks it when nobody can answer (subagents, `-p`). Claude Code runs the same file as a `PreToolUse` hook. `launchers/install.sh` links it into stock too. It does not catch installers started from a script, or files copied into a skills folder.
+Owner decision (2026-12-22): back the `skill-installs` rule with a check. New extension `agent/extensions/skill-install-guard.ts` asks before a `bash` or `eval` call runs a known skill or plugin installer, and blocks it when nobody can answer (subagents, `-p`). Claude Code runs the same file as a `PreToolUse` hook. Codex runs it with `--deny`, because its hooks cannot ask, and OpenCode imports it from a global plugin that turns the command into a permission prompt. `launchers/install.sh` links it into stock too. It does not catch installers started from a script, or files copied into a skills folder.
 
 ## 2026-12-22: third-party skills need approval
 
