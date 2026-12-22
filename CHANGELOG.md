@@ -4,6 +4,10 @@ Dated configuration decisions for the fork channels (`ompd` = profile daily-fork
 
 `~/.omp/profiles/<profile>/agent/config.yml` is not in git: `launchers/install.sh` seeds it from `launchers/profile-seed/config.yml` only when it is missing. Entries therefore record its values. `fork-release` and `install.sh` never rewrite a profile `config.yml`, `models.yml` or `config/fork-overlay.yml`. The `launchers/fork/must-keep.json` probes make `fork-check` and `fork-release` fail when a new ompd stops honouring a setting listed there.
 
+## 2026-12-22: evidence before recommendations
+
+Owner decision (2026-12-22): agents recommend a method, workflow or architecture only with evidence the owner can check, and otherwise call it judgement and offer the smallest test. New rule `agent/rules/evidence-first.md`, always applied, subagents included. Routine code edits are exempt.
+
 ## 2026-12-21: the public gate exempts what upstream already published
 
 Owner decision (2026-12-21): upstream now tracks `.omp/robo` and `.omp/skills`, so the public gate blocked every fork stack from v19.8.7 on. In `bin/code-sweep`, commits contained in release tags live on the public parent repo of a GitHub fork skip the public-only checks (blocked paths, 10 MB blobs, local paths). GitHub must confirm the parent and its visibility; otherwise nothing is exempt. gitleaks, the 50 MB limit and secret-looking paths still cover the whole range, and private repos are gated as before. The preview states how many commits are exempt.
