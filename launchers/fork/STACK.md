@@ -3,9 +3,12 @@
 Final tree == 33ed76aea5. Built file-level from the squashed port; settings.ts/docs/settings.md split in two steps (core = pre-presets 925ffc71f6 version, presets = final). Other shared files (main.ts, settings modules, rpc wire, judgment) live wholesale in the core commit. Intermediate commits NOT type-checked.
 
 ## Before the fork goes public (owner decision 2026-12-21)
-Both blockers are gone: the old upstream changelog text (3385ad3d31; check: `git diff --stat <tag> HEAD --
-'*CHANGELOG.md'` shows tens of lines) and gitleaks hits in upstream's released commits (`bin/code-sweep`, 2026-12-22).
-Next: show a PUBLIC PUSH PREVIEW of `fork/stack-19.8.9` and ask. Delete this section when it is pushed.
+gitleaks passes since 2026-12-22 (`bin/code-sweep`). The preview of `fork/stack-19.8.9` @ 3385ad3d31 is still blocked:
+- The gate reads every commit, so removing the old changelog text at the tip (3385ad3d31) is not enough: b96024ec7c
+  (`packages/coding-agent/CHANGELOG.md`) and 0989f273c4 (`packages/tui/CHANGELOG.md`) still add upstream example paths.
+- The gate does not catch it, but 531f7b4ddb and 77ef3980c5 (`AGENTS.md`) describe private backups, and bd8d972d78
+  (`docs/investigations/2026-09-token-economics`) holds the owner's own usage data. Keep these out of a public push.
+All of these need the owner's decision on a separate cleaned publication branch; leave the released stack as it is.
 
 ## 1024dcb0fa feat(core): fork settings modules, judgment engine and shared plumbing
 Per-feature settings modules (exec/extensibility/tools/task/browser/context settings)
