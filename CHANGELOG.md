@@ -4,6 +4,10 @@ Dated configuration decisions for the fork channels (`ompd` = profile daily-fork
 
 `~/.omp/profiles/<profile>/agent/config.yml` is not in git: `launchers/install.sh` seeds it from `launchers/profile-seed/config.yml` only when it is missing. Entries therefore record its values. `fork-release` and `install.sh` never rewrite a profile `config.yml`, `models.yml` or `config/fork-overlay.yml`. The `launchers/fork/must-keep.json` probes make `fork-check` and `fork-release` fail when a new ompd stops honouring a setting listed there.
 
+## 2026-12-22: "show me" a file means Finder
+
+Owner decision (2026-12-22): "show me" a file on the Mac means reveal it in Finder; PDFs open in a viewer, and code or text files are not opened unless asked. New rule `agent/rules/show-files.md`, always applied.
+
 ## 2026-12-22: usage data stays off public GitHub
 
 Owner decision (2026-12-22): the public gate in `bin/code-sweep` blocks the folders `2026-09-token-economics/` and `ompd-usage-research/`. The public fork gets a clean `ompd/<ver>` branch instead of `fork/stack-<ver>` (`launchers/fork/STACK.md`).
