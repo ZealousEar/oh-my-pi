@@ -27,8 +27,8 @@ paths, local home or vault paths in added lines; gitleaks ignores are never appl
 repo prints a PUBLIC PUSH PREVIEW and pushes only with --allow-public --yes; bulk sweeps never push
 scratch branches (wt/, rescue/, wip/, worktree-) or 'cursor: empty commit' commits to public repos.
 In a GitHub fork, commits contained in release tags that are live on its public parent repo skip the
-public-only checks, since anyone can already read them. gitleaks, the 50 MB limit and the secret-looking
-paths still cover the whole range.
+public-only checks and gitleaks, since anyone can already read them. The 50 MB limit and the
+secret-looking paths still cover the whole range, and every commit of the fork's own is scanned.
 """
 from __future__ import annotations
 
@@ -460,8 +460,8 @@ def gate(root: Path, unit: Unit, exclude: List[str], ignore: Optional[Path] = No
     """'ok' or the reason the unit's outgoing range may not be pushed. Fails closed.
 
     `public` adds the public checks and never applies reviewed gitleaks ignores. Commits contained in
-    `published` (see published_shas) skip those public checks only."""
-    negs = [f"^{s}" for s in exclude]
+    `published` (see published_shas) skip those public checks and gitleaks."""
+    unpublished = exclude + (published or [])
     try:
         paths = range_objects(root, unit, exclude)
     except GitError as exc:
@@ -483,12 +483,12 @@ def gate(root: Path, unit: Unit, exclude: List[str], ignore: Optional[Path] = No
                 problems.append(f"blob {paths.get(parts[0], parts[0])} is {int(parts[2]) // 2**20} MB")
     if public:
         try:
-            problems += public_problems(root, unit, exclude + (published or []))
+            problems += public_problems(root, unit, unpublished)
         except GitError as exc:
             return f"gate error (public checks): {exc}"
     with tempfile.TemporaryDirectory() as tmp:
         report = Path(tmp) / "leaks.json"
-        log_opts = " ".join([unit.sha, *negs])
+        log_opts = " ".join([unit.sha, *(f"^{s}" for s in unpublished)])
         cmd = ["gitleaks", "git", str(root), "--log-opts", log_opts, "--no-banner", "--redact",
                "--report-format", "json", "--report-path", str(report), "--exit-code", "3"]
         if public:
@@ -548,7 +548,7 @@ def public_preview(repo: Repo) -> str:
         own = count_unpushed(root, unit.sha, exclude + published) if published else unit.unpushed
         if own != unit.unpushed:
             out.append(f"  {unit.unpushed - own} of these commits are in public release tags of {repo.parent}: "
-                       f"public-only checks cover the other {own}")
+                       f"public-only checks and gitleaks cover the other {own}")
         out += ["  commits:"] + [f"    {s}" for s in range_subjects(root, unit, exclude)]
         files = range_files(root, unit, exclude)
         out += [f"  files ({len(files)}):"] + [f"    {f}" for f in files[:200]]

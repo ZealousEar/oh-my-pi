@@ -3,12 +3,9 @@
 Final tree == 33ed76aea5. Built file-level from the squashed port; settings.ts/docs/settings.md split in two steps (core = pre-presets 925ffc71f6 version, presets = final). Other shared files (main.ts, settings modules, rpc wire, judgment) live wholesale in the core commit. Intermediate commits NOT type-checked.
 
 ## Before the fork goes public (owner decision 2026-12-21)
-`fork/stack-19.8.9` stays off GitHub; box holds it. The old upstream changelog text is gone since 3385ad3d31 (check:
-`git diff --stat <tag> HEAD -- '*CHANGELOG.md'` shows tens of lines). One thing still blocks the public gate:
-- Let gitleaks in `bin/code-sweep` skip commits in the parent's live release tags (`published_shas`), as the
-  public-only checks do. Its 6 hits on v19.8.7 are all upstream's released commits; the fork's 48 scan clean.
-  `agent/rules/github.md` says gitleaks findings always block, so get the owner's yes and change both together.
-Then show a new PUBLIC PUSH PREVIEW and ask. Delete this section when done.
+Both blockers are gone: the old upstream changelog text (3385ad3d31; check: `git diff --stat <tag> HEAD --
+'*CHANGELOG.md'` shows tens of lines) and gitleaks hits in upstream's released commits (`bin/code-sweep`, 2026-12-22).
+Next: show a PUBLIC PUSH PREVIEW of `fork/stack-19.8.9` and ask. Delete this section when it is pushed.
 
 ## 1024dcb0fa feat(core): fork settings modules, judgment engine and shared plumbing
 Per-feature settings modules (exec/extensibility/tools/task/browser/context settings)
