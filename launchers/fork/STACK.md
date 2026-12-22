@@ -443,3 +443,17 @@ Files:
 - packages/coding-agent/CHANGELOG.md
 - packages/coding-agent/src/modes/controllers/input-controller.ts
 - packages/coding-agent/test/input-controller-large-paste.test.ts
+
+## 0ba3299f86 fix(live): use the system default when a saved device is not connected
+On fork/stack-19.8.7. `hostLiveRoute` (`live/routes.ts`) drops a saved `live.inputDevice` / `live.outputDevice` that the
+host does not list, so `/live` starts on the system default; the setting stays. Drop this commit if upstream adds its
+own fallback. Check: test/live/remote-route.test.ts ("a saved device that is not connected …").
+
+Files:
+- docs/settings.md
+- packages/coding-agent/CHANGELOG.md
+- packages/coding-agent/src/live/controller.ts
+- packages/coding-agent/src/live/routes.ts
+- packages/coding-agent/src/modes/controllers/live-command-controller.ts
+- packages/coding-agent/test/live/remote-route.test.ts
+- packages/coding-agent/test/modes/controllers/live-command-controller.test.ts
