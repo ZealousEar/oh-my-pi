@@ -2,14 +2,12 @@
 
 Final tree == 33ed76aea5. Built file-level from the squashed port; settings.ts/docs/settings.md split in two steps (core = pre-presets 925ffc71f6 version, presets = final). Other shared files (main.ts, settings modules, rpc wire, judgment) live wholesale in the core commit. Intermediate commits NOT type-checked.
 
-## Due at the next `/ompd-update` (owner decision 2026-12-21)
-`fork/stack-19.8.7` (r44) stays off GitHub; box holds it. Two things block the public gate, do both during the next sync:
-- Drop the old upstream changelog text that earlier rebases brought back: about 4,700 lines in
-  `packages/coding-agent/CHANGELOG.md` and `packages/tui/CHANGELOG.md`, most of it added by the replayed
-  `feat(ompd): upstream-release update notice …` and `feat(tui): show ompd wordmark …`. Keep only the fork's own
-  entries. Check: `git diff --stat <tag> HEAD -- '*CHANGELOG.md'` shows tens of lines, not thousands.
+## Before the fork goes public (owner decision 2026-12-21)
+`fork/stack-19.8.9` stays off GitHub; box holds it. The old upstream changelog text is gone since 3385ad3d31 (check:
+`git diff --stat <tag> HEAD -- '*CHANGELOG.md'` shows tens of lines). One thing still blocks the public gate:
 - Let gitleaks in `bin/code-sweep` skip commits in the parent's live release tags (`published_shas`), as the
   public-only checks do. Its 6 hits on v19.8.7 are all upstream's released commits; the fork's 48 scan clean.
+  `agent/rules/github.md` says gitleaks findings always block, so get the owner's yes and change both together.
 Then show a new PUBLIC PUSH PREVIEW and ask. Delete this section when done.
 
 ## 1024dcb0fa feat(core): fork settings modules, judgment engine and shared plumbing
@@ -433,7 +431,7 @@ Files:
 - packages/tui/src/driver/output/writer.ts
 - packages/tui/test/driver-output/driver.test.ts
 
-## 40b9424b3b feat(ompd): keep saved prompts out of the large-paste menu
+## bed3cfa6d0 feat(ompd): keep saved prompts out of the large-paste menu
 On fork/stack-19.8.7. A paste that starts with the `<saved-prompt id v use>` tag (Herdr snippet bank, `promptText` in
 herdr-app `mods/mine-snippets/store.js`) becomes a text chip: no `paste.largeMenuThreshold` menu, no
 `paste.autoFileThreshold` file. The bank finds uses by that tag in the sent message, so keep the two in step.
@@ -444,7 +442,7 @@ Files:
 - packages/coding-agent/src/modes/controllers/input-controller.ts
 - packages/coding-agent/test/input-controller-large-paste.test.ts
 
-## 0ba3299f86 fix(live): use the system default when a saved device is not connected
+## 60e383b922 fix(live): use the system default when a saved device is not connected
 On fork/stack-19.8.7. `hostLiveRoute` (`live/routes.ts`) drops a saved `live.inputDevice` / `live.outputDevice` that the
 host does not list, so `/live` starts on the system default; the setting stays. Drop this commit if upstream adds its
 own fallback. Check: test/live/remote-route.test.ts ("a saved device that is not connected …").
@@ -457,3 +455,12 @@ Files:
 - packages/coding-agent/src/modes/controllers/live-command-controller.ts
 - packages/coding-agent/test/live/remote-route.test.ts
 - packages/coding-agent/test/modes/controllers/live-command-controller.test.ts
+
+## f70d15f59a fix(port): follow-ups after rebasing the fork stack onto v19.8.9
+`#buildCompletedResult` pruning in tools/bash.ts returns early for `programmatic` calls, next to upstream's own guard for output
+shaping. Check: test/tools/bash-output-pruning.test.ts ("hands a program the output unpruned").
+models.json conflicts (ElevenLabs commit): add the fork's `elevenlabs` provider to upstream's catalog with
+`encodeModelCatalog`; rules.json: `bun run gen:compat`.
+
+## 3385ad3d31 docs(changelog): drop old upstream entries that rebases brought back
+Files: packages/coding-agent/CHANGELOG.md, packages/tui/CHANGELOG.md
