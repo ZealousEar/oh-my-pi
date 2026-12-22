@@ -23,6 +23,27 @@ import { isBunTestRuntime } from "./test-runtime";
 /** App name (e.g. "omp") */
 export const APP_NAME: string = "omp";
 
+/**
+ * True when the process was started by the `ompd` channel launcher
+ * (`OMP_CHANNEL=ompd`): the frozen fork build, updated through the
+ * `ompd update` procedure rather than `omp update`.
+ */
+export const IS_OMPD_CHANNEL: boolean = process.env.OMP_CHANNEL === "ompd";
+
+/** Brand shown for this process: `ompd` under the ompd launcher, else {@link APP_NAME}. */
+export const BRAND_NAME: string = IS_OMPD_CHANNEL ? "ompd" : APP_NAME;
+
+/**
+ * Channel launcher that started this process (`OMP_CHANNEL`, e.g. `ompd`) and the profile it pinned.
+ * The profile is read from `OMP_PROFILE` at module load, before `--profile` activation rewrites it, so
+ * a direct-executable run with a different `--profile` inside a channel shell does not match.
+ * Launchers refuse `--profile`, so commands for that profile must be spelled `<channel> …`.
+ */
+export const CHANNEL_LAUNCH: { readonly channel: string; readonly profile: string } | undefined =
+	process.env.OMP_CHANNEL && /^[A-Za-z0-9._-]+$/.test(process.env.OMP_CHANNEL) && process.env.OMP_PROFILE
+		? { channel: process.env.OMP_CHANNEL, profile: process.env.OMP_PROFILE }
+		: undefined;
+
 /** Public homepage that inference gateways (OpenRouter, Vercel AI Gateway) credit omp traffic to. */
 export const APP_URL: string = "https://omp.sh/";
 
@@ -999,9 +1020,14 @@ export function getWebKitHostPath(platform: NodeJS.Platform = process.platform):
 	return path.join(os.homedir(), ".o2", "lib", "abkit", platform === "win32" ? "ABHost.exe" : "ABHost");
 }
 
-/** Get the browser relay extension install directory (~/.omp/browser-relay). */
+/**
+ * Get the browser relay root (~/.omp/browser-relay). Profile-independent like
+ * {@link getGlobalDaemonRuntimeRoot}: one Chrome loads one unpacked extension
+ * path (its extension id is derived from that path), so `browser-relay
+ * install` from every omp profile must write the same directory.
+ */
 export function getBrowserRelayDir(): string {
-	return dirs.rootSubdir("browser-relay", "data");
+	return path.join(getBaseConfigRoot(), "browser-relay");
 }
 
 /** Get the install registry shared by every omp profile and browser. */
@@ -1375,6 +1401,27 @@ export function getDaemonDir(): string {
 export function getDaemonRuntimeDir(projectDir: string): string {
 	const key = Bun.hash.wyhash(path.resolve(projectDir)).toString(16).padStart(16, "0");
 	return path.join(dirs.rootSubdir(path.join("run", "daemons"), "state"), key);
+}
+
+/**
+ * Profile-independent state directory of a machine-global service (~/.omp/run/daemons/global/<service>; XDG
+ * default: $XDG_STATE_HOME/omp/run/daemons/global/<service>). Shared across profiles and channels: the shared
+ * agent browser's target registry, the relay's, and desktop-input automation grants live here.
+ */
+export function getGlobalDaemonRuntimeDir(service: string): string {
+	if (!/^[a-z0-9][a-z0-9._-]*$/i.test(service)) {
+		throw new Error(`Invalid global daemon service name: ${JSON.stringify(service)}`);
+	}
+	return path.join(dirs.baseRootSubdir(path.join("run", "daemons", "global"), "state"), service);
+}
+
+/**
+ * Directory naming session ownership leases (~/.omp/run/session-owners; XDG
+ * default: $XDG_STATE_HOME/omp/run/session-owners). Shared across profiles:
+ * every omp process that opens a session must meet the same lease.
+ */
+export function getSessionOwnersDir(): string {
+	return dirs.baseRootSubdir(path.join("run", "session-owners"), "state");
 }
 
 /** Get the marketplaces registry path (~/.omp/marketplaces.json; XDG default: $XDG_DATA_HOME/omp/marketplaces.json). Adopts a legacy registry on first XDG resolution. */

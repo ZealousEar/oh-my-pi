@@ -8,6 +8,7 @@ import { disposeAllKernelSessions, executePython } from "@oh-my-pi/pi-coding-age
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/sdk";
 import { createBrowserPrelude } from "@oh-my-pi/pi-coding-agent/tools/browser";
 import type { ObservationEntry } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-protocol";
+import { grantBrowserFixtureScope } from "../tools/browser-scope";
 import { chromiumAvailable } from "../tools/chromium-probe";
 
 function field(value: unknown, name: string): unknown {
@@ -49,7 +50,8 @@ function responseFor(parameters: unknown): { text: string; details: Record<strin
 }
 
 function makeSession(getPreludes?: () => readonly EvalPreludeDefinition[]): ToolSession {
-	return {
+	// Fixture scope: the facade E2E drives clicks/types/raw runs; the gate is covered in lifecycle tests.
+	return grantBrowserFixtureScope({
 		cwd: process.cwd(),
 		hasUI: false,
 		getSessionFile: () => null,
@@ -65,7 +67,7 @@ function makeSession(getPreludes?: () => readonly EvalPreludeDefinition[]): Tool
 			"tools.outputMaxColumns": 256,
 		}),
 		...(getPreludes === undefined ? {} : { getEvalPreludes: getPreludes }),
-	};
+	});
 }
 
 /** A session whose browser prelude ships the real facade source but answers through `invoke`. */

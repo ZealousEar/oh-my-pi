@@ -1,10 +1,12 @@
 import type { Api, Model } from "@oh-my-pi/pi-catalog/types";
 import * as AIError from "../error";
+import { synthesizeElevenLabsSpeech } from "./elevenlabs-tts";
 import { synthesizeOpenAiSpeech } from "./openai-speech";
 import type { SpeechFormat, SpeechOptions, SpeechRequest, SpeechResult } from "./types";
 import { synthesizeXaiSpeech } from "./xai-tts";
 import { synthesizeXiaomiSpeech } from "./xiaomi-tts";
 
+export * from "./elevenlabs-tts";
 export * from "./openai-speech";
 export * from "./transport";
 export * from "./types";
@@ -12,12 +14,12 @@ export * from "./xai-tts";
 export * from "./xiaomi-tts";
 
 /** Catalog APIs {@link synthesizeSpeech} serves; the `tts` tool and the gateway gate on these. */
-export const SPEECH_APIS = ["xai-tts", "openai-speech", "xiaomi-tts"] as const;
+export const SPEECH_APIS = ["xai-tts", "openai-speech", "xiaomi-tts", "elevenlabs-tts"] as const;
 export type SpeechApi = (typeof SPEECH_APIS)[number];
 
 /** Whether a catalog API synthesizes speech through a cloud transport (local inference is tool-only). */
 export function isSpeechApi(api: Api): api is SpeechApi {
-	return api === "xai-tts" || api === "openai-speech" || api === "xiaomi-tts";
+	return (SPEECH_APIS as readonly Api[]).includes(api);
 }
 
 /** Whether a speech model returns `format`; a model without `speechFormats` accepts every format. */
@@ -42,6 +44,8 @@ export function synthesizeSpeech(
 			return synthesizeOpenAiSpeech(model, request, options);
 		case "xiaomi-tts":
 			return synthesizeXiaomiSpeech(model, request, options);
+		case "elevenlabs-tts":
+			return synthesizeElevenLabsSpeech(model, request, options);
 		default:
 			throw new AIError.ConfigurationError(`Unsupported speech API: ${model.api}`);
 	}

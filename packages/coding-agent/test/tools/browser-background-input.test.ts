@@ -17,16 +17,10 @@ import {
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
 import puppeteer, { type Browser, type Page, type WebWorker } from "puppeteer-core";
 import { type FixtureRelayExtension, prepareRelayExtension } from "./browser-relay-fixture";
+import { grantBrowserFixtureScope, loopbackOrigins } from "./browser-scope";
 import { chromiumAvailable } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
-
-const session = {
-	cwd: process.cwd(),
-	hasUI: false,
-	settings: Settings.isolated(),
-	getSessionFile: () => null,
-} as unknown as ToolSession;
 
 const site = Bun.serve({
 	port: 0,
@@ -42,6 +36,16 @@ const site = Bun.serve({
 });
 const origin = `http://127.0.0.1:${site.port}`;
 afterAll(() => site.stop(true));
+
+const session = grantBrowserFixtureScope(
+	{
+		cwd: process.cwd(),
+		hasUI: false,
+		settings: Settings.isolated(),
+		getSessionFile: () => null,
+	} as unknown as ToolSession,
+	loopbackOrigins(site.port),
+);
 
 /** Opens the user's tab selected and the tab omp will drive in the background, which therefore reads hidden. */
 async function openTabs(browser: Browser, openBackground: (url: string) => Promise<unknown>): Promise<Page> {
@@ -122,7 +126,13 @@ interface RelayFixture {
 async function withRelay(run: (fixture: RelayFixture) => Promise<void>): Promise<void> {
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-relay-background-"));
 	const registryFile = path.join(root, "omp", "installs.json");
-	const server = startRelayServer({ port: 0, group: false, installRegistryFile: registryFile });
+	const server = startRelayServer({
+		port: 0,
+		// The extension mints its own install id; profile pinning is the relay-binding suite's subject.
+		bindingPath: null,
+		group: false,
+		installRegistryFile: registryFile,
+	});
 	let browser: Browser | undefined;
 	let install: FixtureRelayExtension | undefined;
 	try {

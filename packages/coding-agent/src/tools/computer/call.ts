@@ -98,6 +98,7 @@ export const WINDOW_METHODS: MethodPolicies = {
 	...INPUT_METHODS,
 	raise: "exec",
 	ax: "read",
+	inspect: "read",
 	find: "read",
 	ref: "read",
 };

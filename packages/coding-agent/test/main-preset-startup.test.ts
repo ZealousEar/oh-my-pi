@@ -23,7 +23,7 @@ async function startupModel(args: string[]): Promise<string | undefined> {
 			...${JSON.stringify(args)}, "-p", "hello"];
 		const settings = Settings.isolated({
 			enabledModels: [${JSON.stringify(SONNET)}, ${JSON.stringify(OPUS)}],
-			modelPresets: { deep: { modelRoles: { default: ${JSON.stringify(OPUS)} } } },
+			modelPresets: { deep: { version: 1, roles: { default: ${JSON.stringify(OPUS)} }, fallbackChains: {}, cycleOrder: ["smol", "default", "slow"], defaultThinkingLevel: "medium" } },
 			retry: { enabled: false, modelFallback: false }, compaction: { enabled: false },
 			marketplace: { autoUpdate: "off" }, telemetry: { otlpExportEnabled: false }
 		});

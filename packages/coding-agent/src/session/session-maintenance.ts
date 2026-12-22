@@ -24,6 +24,7 @@ import {
 	canReplayRemoteCompaction,
 	canReplayRemoteCompactionFrom,
 	collectAllShakeRegions,
+	collectShakeRegions,
 	COMPACTION_RECOVERY_BAND,
 	compact,
 	compactionContextTokens,
@@ -45,6 +46,7 @@ import {
 	resolveThresholdTokens,
 	type ShakeConfig,
 	type ShakeRegion,
+	type ToolResultShakeRegion,
 	type SummaryOptions,
 	shouldCompact,
 	shouldUseProviderNativeCompaction,
@@ -57,7 +59,7 @@ import {
 	pruneToolOutputs,
 	readToolSupersedeKey,
 } from "@oh-my-pi/pi-agent-core/compaction/pruning";
-import type { ProtectedToolMatcher } from "@oh-my-pi/pi-agent-core/compaction/tool-protection";
+import { collectToolCallsById, type ProtectedToolMatcher } from "@oh-my-pi/pi-agent-core/compaction/tool-protection";
 import type {
 	AssistantMessage,
 	CodexCompactionContext,
@@ -110,6 +112,7 @@ import {
 	countShakenItems,
 	DEFAULT_COMPACTION_METHOD_ORDER,
 	DEFAULT_SPOTLIGHT_COMPACT_TARGET_TOKENS,
+	describeShakeSelection,
 	evaluateIdleCompactionGate,
 	findCompactMode,
 	formatShakeSummary,
@@ -117,6 +120,7 @@ import {
 	type IdleCompactionGateDecision,
 	isCompactionMethodUsable,
 	type PendingColdCompaction,
+	planSemanticShake,
 	rankShakeRegionsWithSpotlight,
 	resolveCompactionMethodOrder,
 	resolveMethodSettings,
@@ -124,6 +128,7 @@ import {
 	runSmolscanCompaction,
 	type ShakeMode,
 	type ShakeResult,
+	type ShakeSelectionSummary,
 	type SpotlightCompactionRankResult,
 	type SpotlightRanker,
 } from "./compaction";
@@ -161,6 +166,16 @@ import type { SessionManager } from "./session-manager";
 import { applyShakeImages, SHAKE_DELTA_TYPE, type ShakeDelta, shakePlanDelta } from "./shake-delta";
 import { isPersistenceTruncatedString } from "./session-persistence";
 import type { SessionProviderBoundary } from "./session-provider-boundary";
+import { journalJudgmentUsage } from "../judgment/index";
+import { resolveReductionPolicy } from "../reduction/contract";
+import type { ReductionReceipt, ReductionSkipReason } from "../reduction/receipt";
+import {
+	type ShakeJudgeAdmission,
+	type ShakeSelection,
+	selectShakeRegions,
+	shakeRegionReceipt,
+} from "../reduction/semantic-shake";
+import { collectTaskContext } from "../reduction/task-context";
 import { resolveSpeculationLeadTokens, SPECULATION_LEAD_MIN_TOKENS } from "./speculation-lead";
 import experimentalContextNotesReminderPrompt from "../prompts/system/experimental-context-notes-reminder.md" with { type: "text" };
 import experimentalContextRolloverPrompt from "../prompts/system/experimental-context-rollover.md" with { type: "text" };
@@ -171,6 +186,7 @@ import {
 	cfgCompactionAutoContinue,
 	cfgCompactionEnabled,
 	cfgCompactionMethodOrder,
+	cfgCompactionSemanticShakeProtectTokens,
 	cfgCompactionV2RetainedMessageBudget,
 	cfgContextPromotionEnabled,
 	cfgSnapcompactShape,
@@ -713,6 +729,8 @@ export interface SessionShakeOptions {
 	requireSpotlight?: boolean;
 	/** Optional Spotlight ranker override (used by tests and callers reusing an existing client). */
 	spotlightClient?: SpotlightRanker;
+	/** Judge admission for `semantic` mode; defaults to `admitReductionJudge` (tests script a judge here). */
+	admitJudge?: ShakeJudgeAdmission;
 }
 
 /** How a model reads a snapcompact archive: whether it may read reasoning and whether it takes images. */
@@ -811,6 +829,13 @@ export class SessionMaintenance {
 	/** Interrupted-turn resume withheld from a compaction `finally` because a claim was open; consumed by `release(false)`, {@link noteTurnStarted}, or the next manual pass. */
 	#deferredResumeGeneration: number | undefined;
 	#autoCompactionAbortController: AbortController | undefined;
+	/**
+	 * Semantic shake decisions of this session, keyed by region content, goal,
+	 * judge, and protect window — an adopted view stays stable: a region judged
+	 * "keep" is re-asked only when the goal changes, and elided regions carry
+	 * `prunedAt`, so they are never re-offered.
+	 */
+	readonly #semanticShakeCache = new Map<string, boolean>();
 	/**
 	 * Live tool-loop contexts parked after mid-turn maintenance hit a no-progress
 	 * dead end. Membership suppresses the repeated rescue + warning while no cut
@@ -1159,7 +1184,7 @@ export class SessionMaintenance {
 		const idle = opts.idleMarker;
 		delta.marker = {
 			...(idle ?? {
-				method: result.usedSpotlight ? "spotlight" : "shake",
+				method: result.usedSpotlight ? "spotlight" : result.mode === "semantic" ? "semantic-shake" : "shake",
 				trigger: "shake",
 				tokensBefore: Math.round(this.#host.getContextUsage()?.tokens ?? 0),
 			}),
@@ -1219,6 +1244,11 @@ export class SessionMaintenance {
 	 *   with short placeholders that embed a `local://N.log` recovery link, and
 	 *   drops older turns' thinking (saved to the same artifact) under the same
 	 *   replay rule as `thinking`.
+	 * - `semantic` elides only the tool results behind the auto-shake protect
+	 *   window that an answered judgment, given the bounded task context, says
+	 *   the task no longer needs. Blocks are never touched in this mode, and
+	 *   every protected, uncertain, or unjudged result stays verbatim (see
+	 *   `selectShakeRegions`); `elide` remains the explicit mechanical choice.
 	 *
 	 * Appends branch-local edits, rebases the model view, and tears down provider
 	 * sessions that cache message identity. Original transcript entries are unchanged.
@@ -1333,24 +1363,120 @@ export class SessionMaintenance {
 			return this.#commitShake(delta, savings, result, opts, assertCurrent);
 		}
 
+		const semantic = mode === "semantic";
 		const wire = this.#thinkingWire();
 		const config = this.#withPlanProtection<ShakeConfig>({
-			...(opts.config ?? AGGRESSIVE_SHAKE_CONFIG),
+			...(opts.config ??
+				(semantic
+					? {
+							...DEFAULT_SHAKE_CONFIG,
+							protectTokens: cfgCompactionSemanticShakeProtectTokens.get(this.#host.settings),
+						}
+					: AGGRESSIVE_SHAKE_CONFIG)),
 			keepBoundaryId: this.#readBoundaryId(branchEntries),
 			// A natively replayed turn measures 0 and keeps its thinking, as `/shake thinking` keeps it.
 			thinkingSavings: message => this.#thinkingSavings(message, wire) ?? 0,
 		});
 
-		// Pre-check candidate eligibility before paying for Spotlight ranking or artifact allocation.
-		const probePlan = planProgressiveShake(branchEntries, this.#tokenizer, config, {
-			toolResultsOnly: opts.toolResultsOnly,
-		});
-		if (probePlan.items.length === 0) {
-			return { mode, toolResultsDropped: 0, blocksDropped: 0, tokensFreed: 0 };
+		let selection: ShakeSelectionSummary | undefined;
+		let selected: ShakeSelection | undefined;
+		/** Tool results an answered judgment cleared (semantic mode only); blocks and every kept result stay. */
+		let semanticRegions: ToolResultShakeRegion[] | undefined;
+		const selectionStarted = Date.now();
+		let hasCandidates: boolean;
+		if (semantic) {
+			const candidates = collectShakeRegions(branchEntries, this.#tokenizer, config).filter(
+				(region): region is ToolResultShakeRegion => region.kind === "toolResult",
+			);
+			selected = await selectShakeRegions({
+				regions: candidates,
+				context: collectTaskContext(branchEntries, {
+					maxChars: resolveReductionPolicy(this.#host.settings).taskContextChars,
+					...(config.keepBoundaryId ? { boundaryId: config.keepBoundaryId } : {}),
+				}),
+				toolCalls: collectToolCallsById(branchEntries),
+				protectTokens: config.protectTokens,
+				settings: this.#host.settings,
+				registry: this.#host.modelRegistry,
+				sessionId: this.#host.sessionId(),
+				...(this.#model ? { sessionModel: this.#model } : {}),
+				...(opts.signal ? { signal: opts.signal } : {}),
+				onUsage: journalJudgmentUsage(this.#host.sessionManager),
+				obfuscateText: text => this.#host.obfuscateTextForProvider(text) ?? text,
+				cache: this.#semanticShakeCache,
+				...(opts.admitJudge ? { admitJudge: opts.admitJudge } : {}),
+			});
+			assertCurrent();
+			selection = selected.summary;
+			const { elide } = selected;
+			semanticRegions = candidates.filter(region => elide.has(region));
+			hasCandidates = semanticRegions.length > 0;
+		} else {
+			// Pre-check candidate eligibility before paying for Spotlight ranking or artifact allocation.
+			hasCandidates =
+				planProgressiveShake(branchEntries, this.#tokenizer, config, { toolResultsOnly: opts.toolResultsOnly })
+					.items.length > 0;
 		}
+		/** One receipt per candidate, keyed by region; `elidedIndex` maps elided regions to their placeholder tokens. */
+		const buildReceipts = (
+			artifact: string | undefined,
+			elidedIndex: ReadonlyMap<ShakeRegion, number>,
+			replacementTokenCounts: readonly number[],
+		): Map<ToolResultShakeRegion, ReductionReceipt> => {
+			const receipts = new Map<ToolResultShakeRegion, ReductionReceipt>();
+			if (!selected) return receipts;
+			const durationMs = Date.now() - selectionStarted;
+			for (const [region, decision] of selected.regions) {
+				const index = elidedIndex.get(region);
+				receipts.set(
+					region,
+					shakeRegionReceipt({
+						region,
+						decision,
+						artifactId: artifact,
+						replacementTokens: index === undefined ? region.tokens : (replacementTokenCounts[index] ?? 0),
+						...(selected.judge ? { judge: selected.judge } : {}),
+						durationMs,
+					}),
+				);
+			}
+			return receipts;
+		};
+		const untouched = (skipped?: ReductionSkipReason): ShakeResult => {
+			// Nothing was removed: a region the judge cleared but that stays (no archive) is kept unjudged.
+			if (selected && skipped) {
+				for (const [region, decision] of selected.regions) {
+					if (decision.keep) continue;
+					selected.regions.set(region, {
+						keep: true,
+						basis: "unjudged",
+						skipped: { reason: skipped, detail: "kept: nothing was removed" },
+						attempts: decision.attempts,
+					});
+				}
+				selected.elide.clear();
+				if (selection) {
+					selection = {
+						...selection,
+						keptUnjudged: selection.keptUnjudged + selection.elided,
+						elided: 0,
+						skipped,
+					};
+				}
+			}
+			return {
+				mode,
+				toolResultsDropped: 0,
+				blocksDropped: 0,
+				tokensFreed: 0,
+				...(selection ? { selection } : {}),
+				...(selected ? { receipts: [...buildReceipts(undefined, new Map(), []).values()] } : {}),
+			};
+		};
+		if (!hasCandidates) return untouched();
 
 		let ranking: SpotlightCompactionRankResult | undefined;
-		if (opts.useSpotlight) {
+		if (opts.useSpotlight && !semantic) {
 			const boundaryIndex =
 				config.keepBoundaryId === undefined
 					? 0
@@ -1394,20 +1520,20 @@ export class SessionMaintenance {
 		}
 		let artifactId = reservedArtifact.id;
 		const buildPlan = (id: string | undefined) =>
-			planProgressiveShake(branchEntries, this.#tokenizer, config, {
-				scores: ranking?.scores,
-				artifactId: id,
-				toolResultsOnly: opts.toolResultsOnly,
-			});
+			semanticRegions
+				? planSemanticShake(semanticRegions, this.#tokenizer, id)
+				: planProgressiveShake(branchEntries, this.#tokenizer, config, {
+						scores: ranking?.scores,
+						artifactId: id,
+						toolResultsOnly: opts.toolResultsOnly,
+					});
 
 		let plan = buildPlan(artifactId);
 		// The reservation is an empty `<id>.log` until written; any exit that leaves it empty removes it.
 		let reservationFilled = false;
 		try {
 			assertCurrent();
-			if (plan.items.length === 0) {
-				return { mode, toolResultsDropped: 0, blocksDropped: 0, tokensFreed: 0 };
-			}
+			if (plan.items.length === 0) return untouched();
 			if (reservedArtifact.path && reservedArtifact.id) {
 				try {
 					await writeArtifact(reservedArtifact.path, this.#shakeArtifactText(plan.artifactRegions));
@@ -1424,9 +1550,7 @@ export class SessionMaintenance {
 					throw new Error("shake could not save a recovery artifact");
 				}
 				plan = buildPlan(artifactId);
-				if (plan.items.length === 0) {
-					return { mode, toolResultsDropped: 0, blocksDropped: 0, tokensFreed: 0 };
-				}
+				if (plan.items.length === 0) return untouched();
 			}
 		} finally {
 			const reservedPath = reservedArtifact.path;
@@ -1439,12 +1563,25 @@ export class SessionMaintenance {
 				});
 			}
 		}
+		// Semantic mode promises recoverability: without an archive the baseline stays untouched.
+		if (semantic && !artifactId) return untouched("archive-failed");
 
 		assertCurrent();
 		for (const { region, replacementTokens } of plan.items) {
 			savings.push([region.entryIndex, Math.max(0, region.tokens - replacementTokens)]);
 		}
 
+		let receipts: ReductionReceipt[] | undefined;
+		let receiptsByRegion: ReadonlyMap<ToolResultShakeRegion, ReductionReceipt> | undefined;
+		if (selected) {
+			const elidedIndex = new Map(plan.items.map((item, index) => [item.region, index]));
+			receiptsByRegion = buildReceipts(
+				artifactId,
+				elidedIndex,
+				plan.items.map(item => item.replacementTokens),
+			);
+			receipts = [...receiptsByRegion.values()];
+		}
 		const result: ShakeResult = {
 			mode,
 			toolResultsDropped: plan.toolResultsDropped,
@@ -1464,8 +1601,11 @@ export class SessionMaintenance {
 						spotlightFallbackCause: ranking.fallbackCause,
 					}
 				: {}),
+			...(selection ? { selection } : {}),
+			...(receipts ? { receipts } : {}),
 		};
-		return this.#commitShake(shakePlanDelta(plan.items), savings, result, opts, assertCurrent);
+		// An elided result carries its receipt beside the placeholder, in the journal.
+		return this.#commitShake(shakePlanDelta(plan.items, receiptsByRegion), savings, result, opts, assertCurrent);
 	}
 
 	/**
@@ -1794,6 +1934,8 @@ export class SessionMaintenance {
 						return compactMode?.name === "handoff" || handoffForReader;
 					case "shake":
 						return compactMode?.name === "shake";
+					case "semantic-shake":
+						return compactMode?.name === "semantic-shake";
 					case "spotlight":
 						return explicitSpotlight || spotlightAvailable;
 					case "smolscan":
@@ -1829,7 +1971,7 @@ export class SessionMaintenance {
 				return new Error(`${reason}. Run /compact ${fallback} instead.`);
 			};
 
-			if (selectedMethod === "spotlight" || selectedMethod === "shake") {
+			if (selectedMethod === "spotlight" || selectedMethod === "shake" || selectedMethod === "semantic-shake") {
 				const pathEntries = snapshot?.entries ?? manager.getModelBranch();
 				const beforeTokens = this.#projectCurrentBranchContextTokens();
 				const targetTokens = compactionSettings.spotlightTargetTokens ?? DEFAULT_SPOTLIGHT_COMPACT_TARGET_TOKENS;
@@ -1840,10 +1982,12 @@ export class SessionMaintenance {
 								signal: compactionSignal,
 								requireSpotlight: true,
 							})
-						: await this.shake("elide", {
-								config: { ...AGGRESSIVE_SHAKE_CONFIG, targetTokens },
-								signal: compactionSignal,
-							});
+						: selectedMethod === "semantic-shake"
+							? await this.shake("semantic", { signal: compactionSignal })
+							: await this.shake("elide", {
+									config: { ...AGGRESSIVE_SHAKE_CONFIG, targetTokens },
+									signal: compactionSignal,
+								});
 				if (selectedMethod === "spotlight" && result.usedSpotlight === false) {
 					if (!explicitSpotlight && fallbackMethodIndex !== -1) {
 						return finish(
@@ -1863,7 +2007,11 @@ export class SessionMaintenance {
 				}
 				if (countShakenItems(result) === 0 || result.tokensFreed === 0) {
 					throw new ManualCompactionNoOpError(
-						selectedMethod === "spotlight" ? "Nothing to compact with Spotlight" : "Nothing to shake",
+						selectedMethod === "spotlight"
+							? "Nothing to compact with Spotlight"
+							: selectedMethod === "semantic-shake"
+								? formatShakeSummary(result)
+								: "Nothing to shake",
 					);
 				}
 				const compactionResult: CompactionResult = {
@@ -4217,7 +4365,13 @@ export class SessionMaintenance {
 						)
 					)
 						return false;
-					if (candidate === "shake" || candidate === "spotlight" || candidate === "smolscan") return true;
+					if (
+						candidate === "shake" ||
+						candidate === "semantic-shake" ||
+						candidate === "spotlight" ||
+						candidate === "smolscan"
+					)
+						return true;
 					const preparation = prepareCompaction(
 						payloadBranch,
 						resolveMethodSettings(payloadCompactionSettings, candidate),
@@ -6842,19 +6996,36 @@ export class SessionMaintenance {
 
 		const effectiveSettings = resolveMethodSettings(compactionSettings, method);
 		const fallbackFromShake = options.fallbackFromShake === true;
-		const inlineShake = !armedSpec && (method === "shake" || method === "spotlight") ? method : undefined;
+		const inlineShake =
+			!armedSpec && (method === "shake" || method === "semantic-shake" || method === "spotlight")
+				? method
+				: undefined;
 		const tryNextMethod = () =>
 			this.runAutoCompaction(reason, willRetry, {
 				...options,
 				methodIndex: methodIndex + 1,
-				fallbackFromShake: fallbackFromShake || inlineShake !== undefined,
+				// A semantic pass that removed nothing has not exhausted mechanical elision.
+				fallbackFromShake: fallbackFromShake || (inlineShake !== undefined && inlineShake !== "semantic-shake"),
 				fallbackFromMethod: options.fallbackFromMethod ?? armedSpec?.method ?? method,
 			});
 
-		// Shake and Spotlight trim inline (no remote summary LLM). If they cannot
-		// recover enough context, resume from the next configured method instead of
-		// hardcoding a context-full summary.
+		// Shake, Spotlight and semantic shake trim inline (no remote summary LLM; semantic
+		// shake adds only the bounded judgment). If they cannot recover enough context,
+		// resume from the next configured method instead of hardcoding a context-full summary.
 		if (inlineShake) {
+			// Named in the fallback message so the operator sees what runs next.
+			const nextMethod = methods
+				.slice(methodIndex + 1)
+				.find(candidate =>
+					isCompactionMethodUsable(
+						candidate,
+						reason,
+						this.#model,
+						compactionSettings,
+						options.excludeMediaMethods === true,
+						availability,
+					),
+				);
 			const outcome = await this.#runAutoShake(
 				inlineShake,
 				reason,
@@ -6862,6 +7033,7 @@ export class SessionMaintenance {
 				generation,
 				shouldAutoContinue,
 				terminalTextAnswer,
+				nextMethod,
 				options.triggerContextTokens,
 				suppressContinuation,
 				options.detachPostCommit === true,
@@ -8053,9 +8225,13 @@ export class SessionMaintenance {
 
 	/**
 	 * Run a shake-method auto-maintenance pass. Emits the
-	 * `auto_compaction_start`/`auto_compaction_end` pair with a shake `action`,
-	 * runs {@link shake} inline against the protect-window config, and schedules
-	 * continuation exactly like the context-full tail.
+	 * `auto_compaction_start`/`auto_compaction_end` pair with the method as its
+	 * `action`, runs {@link shake} inline against the protect-window config
+	 * (`elide` for `shake`, `semantic` for `semantic-shake`), and schedules
+	 * continuation exactly like the context-full tail. The semantic path
+	 * reports its measured selection (`kept X of Y (…), elided N, C calls, T ms, …`)
+	 * on the fallback message — which also names `nextMethod`, the method the
+	 * caller will advance to — and as a notice on success.
 	 *
 	 * Returns `"fallback"` when the caller should advance to the next configured
 	 * method; returns a check result when shake handled the maintenance itself.
@@ -8197,12 +8373,13 @@ export class SessionMaintenance {
 	}
 
 	async #runAutoShake(
-		action: "shake" | "spotlight",
+		action: "shake" | "semantic-shake" | "spotlight",
 		reason: "overflow" | "threshold" | "idle" | "incomplete",
 		willRetry: boolean,
 		generation: number,
 		autoContinue: boolean,
 		terminalTextAnswer: boolean,
+		nextMethod: CompactionMethod | undefined,
 		triggerContextTokens?: number,
 		suppressContinuation = false,
 		detachPostCommit = false,
@@ -8210,6 +8387,8 @@ export class SessionMaintenance {
 		idleTrigger?: IdleCompactionTrigger,
 		fallbackFromMethod?: CompactionMethod,
 	): Promise<CompactionCheckResult | "fallback"> {
+		const label =
+			action === "spotlight" ? "Auto-spotlight" : action === "semantic-shake" ? "Auto-semantic-shake" : "Auto-shake";
 		this.#autoCompactionAbortController?.abort();
 		const controller = new AbortController();
 		this.#autoCompactionAbortController = controller;
@@ -8228,21 +8407,30 @@ export class SessionMaintenance {
 				typeof triggerContextTokens === "number" && Number.isFinite(triggerContextTokens)
 					? Math.max(0, Math.round(triggerContextTokens))
 					: Math.max(0, Math.round(this.#projectCurrentBranchContextTokens()));
-			const result = await this.#host.shake("elide", {
-				config: shakeConfig,
-				signal,
-				...(reason === "idle" && {
-					idleMarker: {
-						method: action,
-						trigger: idleTrigger ?? "cold-resume",
-						tokensBefore,
-						...(fallbackFromMethod && fallbackFromMethod !== action ? { fallbackFrom: fallbackFromMethod } : {}),
-					},
-				}),
-				useSpotlight: action === "spotlight",
-				requireSpotlight: action === "spotlight",
-				query: action === "spotlight" ? followupQuery : undefined,
-			});
+			const idleOptions =
+				reason === "idle"
+					? {
+							idleMarker: {
+								method: action,
+								trigger: idleTrigger ?? "cold-resume",
+								tokensBefore,
+								...(fallbackFromMethod && fallbackFromMethod !== action
+									? { fallbackFrom: fallbackFromMethod }
+									: {}),
+							},
+						}
+					: {};
+			const result =
+				action === "semantic-shake"
+					? await this.#host.shake("semantic", { signal, ...idleOptions })
+					: await this.#host.shake("elide", {
+							config: shakeConfig,
+							signal,
+							...idleOptions,
+							useSpotlight: action === "spotlight",
+							requireSpotlight: action === "spotlight",
+							query: action === "spotlight" ? followupQuery : undefined,
+						});
 			const reclaimed = countShakenItems(result) > 0;
 			if (signal.aborted) {
 				await emitAuto(
@@ -8298,16 +8486,20 @@ export class SessionMaintenance {
 				(reason === "idle" && !reclaimed) ||
 				(reason !== "idle" && ((reason === "overflow" && !reclaimed) || stillOverThreshold));
 			if (shouldFallBack) {
-				const label = action === "spotlight" ? "Auto-spotlight" : "Auto-shake";
 				// Auth/privilege skips (missing Stencil login, 403 waitlisted/forbidden, offline policy)
 				// advance quietly to the next method without warning spam, matching how `find` skips Spotlight.
+				// The semantic message names what was kept and why, what was elided,
+				// why no judgment ran (when none did), and the method that runs next.
+				const next = nextMethod ? `falling back to ${nextMethod}` : "no further compaction method is configured";
 				const errorMessage = spotlightUnavailable
 					? undefined
 					: spotlightFailed
 						? `${label} unavailable (${result.spotlightFallbackCause ?? "error"}); trying the next preferred compaction method.`
-						: reclaimed
-							? `${label} reclaimed ~${result.tokensFreed} tokens but context is still above the threshold; trying the next preferred compaction method.`
-							: `${label} found nothing eligible to drop; trying the next preferred compaction method.`;
+						: result.selection
+							? `${label}: ${describeShakeSelection(result.selection)}${reclaimed ? `, ~${result.tokensFreed} tokens freed` : ""}; ${stillOverThreshold ? "still over threshold" : "nothing freed"} — ${next}.`
+							: reclaimed
+								? `${label} reclaimed ~${result.tokensFreed} tokens but context is still above the threshold; trying the next preferred compaction method.`
+								: `${label} found nothing eligible to drop; trying the next preferred compaction method.`;
 				await emitAuto(
 					{
 						type: "auto_compaction_end",
@@ -8333,6 +8525,13 @@ export class SessionMaintenance {
 				},
 				detachPostCommit,
 			);
+			if (result.selection) {
+				this.#host.emitNotice(
+					"info",
+					`${label}: ${describeShakeSelection(result.selection)}${reclaimed ? `, ~${result.tokensFreed} tokens freed` : ", nothing eligible"}.`,
+					"compaction",
+				);
+			}
 
 			let continuationScheduled = false;
 			if (willRetry) {

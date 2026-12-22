@@ -132,6 +132,8 @@ export interface ModelMention {
 	thinkingLevel?: Effort;
 	/** Speed from the tag's `:<speed>` suffix; absent keeps the subagent service-tier settings. */
 	speed?: ModelSpeed;
+	/** Name of the external ACP agent that offers this model; absent for the session's own models. */
+	acp?: string;
 }
 
 /** Model selector a mention's subagent resolves: the canonical selector without `:<speed>`, which sets its tier instead. */

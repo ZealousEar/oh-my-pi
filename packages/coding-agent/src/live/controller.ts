@@ -31,7 +31,7 @@ import {
 import { OUTPUT_RELEASE_MS, OutputActivity } from "./output-activity";
 import { listHostAudioDevices } from "./devices";
 import { type RemoteAudioEndpoints, remoteAudioEndpoints } from "./remote-audio";
-import { defaultLiveRoute, describeLiveRoute, type HostAudioDevices, type LiveRoute } from "./routes";
+import { defaultLiveRoute, describeLiveRoute, type HostAudioDevices, hostLiveRoute, type LiveRoute } from "./routes";
 import { LIVE_VOICE_MODELS, type LiveVoiceModel } from "./models";
 import {
 	cfgLiveIdleStopMinutes,
@@ -711,15 +711,16 @@ export class LiveSessionController {
 		this.#remoteCall = undefined;
 		logger.warn("Live remote audio ended", { endpoint: route.label, error });
 		const cause = error ? `: ${error}` : "";
-		if (this.#hostDevices().inputs.length === 0) {
+		const host = this.#hostDevices();
+		if (host.inputs.length === 0) {
 			this.#reportFailure(
 				new Error(`The live call's audio on ${route.label} ended${cause}, and this machine has no microphone.`),
 			);
 			return;
 		}
 		// A failed fallback already ended the call with its error.
-		const host: LiveRoute = { kind: "host", ...liveHostDeviceChoice(this.#session.settings) };
-		void this.#reconnect({ route: host }, "fallback").catch(() => {});
+		const fallback = hostLiveRoute(host, liveHostDeviceChoice(this.#session.settings));
+		void this.#reconnect({ route: fallback }, "fallback").catch(() => {});
 	}
 
 	/** Stops recording, closes the live session, and emits one terminal callback. */

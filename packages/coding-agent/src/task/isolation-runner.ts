@@ -203,6 +203,12 @@ export interface IsolatedRunOptions {
 	 * else unchanged.
 	 */
 	baseOptions: ExecutorOptions;
+	/**
+	 * Runs the agent in `worktree`; default {@link runSubprocess}. It must have
+	 * stopped writing there by the time it settles, or stay registered with the
+	 * agent lifecycle, which then calls `onRelease`.
+	 */
+	runAgent?: (options: ExecutorOptions) => Promise<SingleResult>;
 	/** Context returned by {@link prepareIsolationContext}. */
 	context: IsolationContext;
 	/** Materialises the run's workspace: {@link nativeWorkspace} or `ovnfsWorkspace` (`./ovnfs`). */
@@ -601,7 +607,7 @@ export async function runIsolatedSubprocess(opts: IsolatedRunOptions): Promise<S
 		const isolationDir = workspace.dir;
 		const runChanges = await trackChanges(workspace, opts.context.repoRoot);
 		changes = runChanges;
-		const result = await runSubprocess({
+		const result = await (opts.runAgent ?? runSubprocess)({
 			...opts.baseOptions,
 			worktree: isolationDir,
 			launchReservation: reservation,

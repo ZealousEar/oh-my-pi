@@ -30,6 +30,7 @@ import * as sdkModule from "@oh-my-pi/pi-coding-agent/sdk";
 
 import * as discoveryModule from "@oh-my-pi/pi-coding-agent/task/discovery";
 import { createEvalCustomTools } from "@oh-my-pi/pi-coding-agent/task/eval-tools";
+import { shutdownAcpSubagents } from "@oh-my-pi/pi-coding-agent/task/acp/backend";
 import * as executorModule from "@oh-my-pi/pi-coding-agent/task/executor";
 import * as isolationRunner from "@oh-my-pi/pi-coding-agent/task/isolation-runner";
 import {
@@ -42,7 +43,8 @@ import {
 import type { AgentDefinition } from "@oh-my-pi/pi-coding-agent/task/types";
 import type { SingleResult } from "@oh-my-pi/pi-coding-agent/task/task-details";
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { removeWithRetries, TempDir } from "@oh-my-pi/pi-utils";
+import { $ } from "bun";
 import { liveAfterGc } from "../helpers/gc";
 
 import { cfgRetryModelFallback } from "@oh-my-pi/pi-coding-agent/session/settings";
@@ -846,6 +848,93 @@ describe("structured subagent artifacts and results", () => {
 		expect(settled.mergeSummary).toMatch(summary);
 		expect(artifactsDirsFromRegistry()).toContain(settled.artifactsDir);
 		await expect(fs.stat(artifactsDir() ?? "")).resolves.toBeDefined();
+	});
+});
+
+describe("isolated external ACP agent", () => {
+	const roots: string[] = [];
+	afterEach(async () => {
+		await shutdownAcpSubagents();
+		await Promise.all(roots.splice(0).map(dir => removeWithRetries(dir)));
+	});
+
+	/** A committed repo with `a.txt` and `b.txt`, and a spawner of isolated fake ACP agents in it. */
+	async function repo() {
+		const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "omp-acp-isolated-")));
+		roots.push(dir);
+		await Bun.write(path.join(dir, "a.txt"), "a\n");
+		await Bun.write(path.join(dir, "b.txt"), "b\n");
+		await $`git init -q -b main && git config core.autocrlf false && git add -A && git -c user.email=t@t -c user.name=t commit -qm base`
+			.cwd(dir)
+			.quiet();
+		mockDiscovery({
+			name: "worker",
+			description: "external",
+			systemPrompt: "",
+			source: "user",
+			tools: ["read"],
+			acp: {
+				command: process.execPath,
+				args: [path.join(import.meta.dir, "fixtures", "fake-acp-agent.ts")],
+			},
+		});
+		const spawn = (assignment: string, label: string, isolation: StructuredSubagentRequest["isolation"] = {}) =>
+			settle({
+				session: session({ cwd: dir, config: { "task.isolation.enabled": true } }),
+				isolation: { requested: true, merge: "patch", apply: true, ...isolation },
+				assignment,
+				identity: { label },
+			});
+		const read = (file: string) => Bun.file(path.join(dir, file)).text();
+		return { dir, spawn, read };
+	}
+
+	function alive(pid: number): boolean {
+		try {
+			process.kill(pid, 0);
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
+	it("merges parallel agents' edits from separate checkouts, with their processes and checkouts gone", async () => {
+		const { dir, spawn, read } = await repo();
+
+		const runs = await Promise.all([spawn("put a.txt A2", "PutA"), spawn("put b.txt B2", "PutB")]);
+
+		expect(await read("a.txt")).toBe("A2\n");
+		expect(await read("b.txt")).toBe("B2\n");
+		const reports = runs.map(
+			run => JSON.parse(run.result.output) as { pid: number; cwd: string; mcp: string | null },
+		);
+		expect(new Set([dir, ...reports.map(report => report.cwd)]).size).toBe(3);
+		for (const report of reports) {
+			// A lent tool would read the parent's checkout instead of the agent's copy.
+			expect(report.mcp).toBeNull();
+			expect(alive(report.pid)).toBe(false);
+			expect(await fs.exists(report.cwd)).toBe(false);
+		}
+	});
+
+	it("keeps the parent checkout untouched and returns the patch when changes are not applied", async () => {
+		const { spawn, read } = await repo();
+
+		const run = await spawn("put a.txt A2", "PutHeld", { apply: false });
+
+		expect(await read("a.txt")).toBe("a\n");
+		expect(run.changesApplied).toBeNull();
+		expect(await Bun.file(run.result.patchPath ?? "").text()).toContain("+A2");
+	});
+
+	it("applies nothing from an agent that dies after writing", async () => {
+		const { spawn, read } = await repo();
+
+		const run = await spawn("put-crash a.txt A2", "PutCrash");
+
+		expect(run.result.exitCode).toBe(1);
+		expect(run.changesApplied).toBeNull();
+		expect(await read("a.txt")).toBe("a\n");
 	});
 });
 

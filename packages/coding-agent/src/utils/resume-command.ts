@@ -1,4 +1,4 @@
-import { APP_NAME, getActiveProfile } from "@oh-my-pi/pi-utils";
+import { APP_NAME, CHANNEL_LAUNCH, getActiveProfile } from "@oh-my-pi/pi-utils";
 
 /**
  * Build the shell command that resumes a session by id.
@@ -10,9 +10,14 @@ import { APP_NAME, getActiveProfile } from "@oh-my-pi/pi-utils";
  * <name>` so the emitted hint is a command the user can paste verbatim
  * (issue #9018). Profile names are validated against a strict charset
  * (`normalizeProfileName`), so no shell quoting is required.
+ *
+ * Under a channel launcher (`ompd`, `ompdev`, …) that pinned the active profile,
+ * the launcher name is the command: launchers pin the profile themselves and
+ * refuse `--profile`, and `omp` resolves to a different channel.
  */
-export function resumeCommand(sessionId: string): string {
+export function resumeCommand(sessionId: string, launch = CHANNEL_LAUNCH): string {
 	const profile = getActiveProfile();
+	if (launch && profile === launch.profile) return `${launch.channel} --resume ${sessionId}`;
 	const profileFlag = profile ? `--profile ${profile} ` : "";
 	return `${APP_NAME} ${profileFlag}--resume ${sessionId}`;
 }

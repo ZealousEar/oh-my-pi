@@ -6,6 +6,7 @@ import {
 	type ShakeApplicationRegion,
 } from "@oh-my-pi/pi-agent-core/compaction";
 import { isRecord } from "@oh-my-pi/pi-utils";
+import type { ReductionReceipt } from "../reduction/receipt";
 import type { AssistantMessage } from "@oh-my-pi/pi-ai";
 import { INTERRUPTED_THINKING_MESSAGE_TYPE, stripImagesFromMessage } from "./messages";
 import type { SessionEntry } from "./session-entries";
@@ -38,7 +39,14 @@ export type ShakeEdit = { entryId: string } & (
 						digest: string;
 						persisted?: PersistedSpan;
 				  }
-				| { kind: "toolResult"; toolCallId: string; digest: string; persistedDigest?: string }
+				| {
+						kind: "toolResult";
+						toolCallId: string;
+						digest: string;
+						persistedDigest?: string;
+						/** Semantic shake's receipt, replayed beside the placeholder as `details.shake`. */
+						receipt?: ReductionReceipt;
+				  }
 				| { kind: "toolExchange"; assistantId: string; toolCallId: string; toolName: string; callTokens: number }
 			))
 );
@@ -100,7 +108,10 @@ function resultDigest(content: readonly { type: string; text?: string }[], persi
 }
 
 /** Persist the planner's replacements, not its source entries or artifact originals. */
-export function shakePlanDelta(items: readonly ProgressiveShakeItem[]): ShakeDelta {
+export function shakePlanDelta(
+	items: readonly ProgressiveShakeItem[],
+	receipts?: ReadonlyMap<object, ReductionReceipt>,
+): ShakeDelta {
 	const ops = items.map(({ region, level, replacement, replacementTokens }): ShakeEdit => {
 		const entryId = region.entry.id;
 		if (region.kind === "thinking") return { kind: "thinking", entryId };
@@ -133,11 +144,13 @@ export function shakePlanDelta(items: readonly ProgressiveShakeItem[]): ShakeDel
 			case "toolResult": {
 				const message = region.entry.message;
 				if (message.role !== "toolResult") throw new Error("Shake result targets a non-result message");
+				const receipt = receipts?.get(region);
 				return {
 					...base,
 					kind: region.kind,
 					toolCallId: region.toolCallId,
 					digest: resultDigest(message.content),
+					...(receipt && { receipt }),
 					...(message.content.some(block => block.type === "text" && block.text.length > MAX_PERSIST_CHARS) && {
 						persistedDigest: resultDigest(message.content, true),
 					}),
@@ -207,7 +220,11 @@ function isEdit(value: unknown): value is ShakeEdit {
 		return false;
 	switch (value.kind) {
 		case "toolResult":
-			return typeof value.toolCallId === "string" && typeof value.digest === "string";
+			return (
+				typeof value.toolCallId === "string" &&
+				typeof value.digest === "string" &&
+				(value.receipt === undefined || isRecord(value.receipt))
+			);
 		case "toolExchange":
 			return (
 				typeof value.assistantId === "string" &&
@@ -341,8 +358,16 @@ class ShakePass {
 			case "toolResult": {
 				if (message.role !== "toolResult" || message.toolCallId !== op.toolCallId) return;
 				const actual = resultDigest(message.content);
-				if (actual === op.digest || actual === op.persistedDigest)
-					this.items.push({ ...op, region: { ...op, entry: this.copy(entry) } });
+				if (actual !== op.digest && actual !== op.persistedDigest) return;
+				const target = this.copy(entry);
+				const details = message.details;
+				if (op.receipt && target.type === "message" && (details === undefined || isRecord(details))) {
+					target.message = {
+						...target.message,
+						details: { ...details, shake: op.receipt },
+					} as typeof target.message;
+				}
+				this.items.push({ ...op, region: { ...op, entry: target } });
 				return;
 			}
 			case "toolExchange": {

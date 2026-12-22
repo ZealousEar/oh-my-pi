@@ -3,6 +3,7 @@ import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { acquireBrowser, releaseBrowser } from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
 import { acquireTab, releaseTab, runInTab } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
+import { grantBrowserFixtureScope } from "./browser-scope";
 import { chromiumAvailable } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
@@ -17,7 +18,12 @@ it.skipIf(!CHROMIUM_AVAILABLE)(
 			'<button id="initial">Initial</button><button id="target">Target</button>' +
 			'<script>document.querySelector("#initial").focus();globalThis.__events=[];' +
 			'addEventListener("keydown",event=>globalThis.__events.push({key:event.key,isTrusted:event.isTrusted}));</script>';
-		const session = { cwd: process.cwd(), hasUI: false, settings: Settings.isolated(), getSessionFile: () => null };
+		const session = grantBrowserFixtureScope({
+			cwd: process.cwd(),
+			hasUI: false,
+			settings: Settings.isolated(),
+			getSessionFile: () => null,
+		} as unknown as ToolSession);
 		try {
 			await acquireTab(name, browser, { url: `data:text/html,${encodeURIComponent(html)}`, timeoutMs: 30_000 });
 			const result = await runInTab(name, {
@@ -26,7 +32,7 @@ it.skipIf(!CHROMIUM_AVAILABLE)(
 					return await tab.evaluate(() => ({ active: document.activeElement?.id || "", events: globalThis.__events }));
 				`,
 				timeoutMs: 15_000,
-				session: session as unknown as ToolSession,
+				session,
 			});
 			expect(result.returnValue).toEqual({ active: "target", events: [{ key: "Escape", isTrusted: true }] });
 		} finally {

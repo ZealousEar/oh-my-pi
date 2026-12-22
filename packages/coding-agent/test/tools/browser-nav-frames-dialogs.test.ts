@@ -11,6 +11,7 @@ import { releaseAllTabs } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supe
 import type { Page, WaitForOptions } from "puppeteer-core";
 import { rejectionOf } from "../helpers/rejection";
 import { chromiumHost } from "../helpers/Ucodingagen3";
+import { grantBrowserFixtureScope, loopbackOrigins } from "./browser-scope";
 import { chromiumAvailable } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
@@ -84,6 +85,8 @@ const server = Bun.serve({
 const baseUrl = `http://127.0.0.1:${server.port}`;
 
 const host = chromiumHost("browser-nav-frames-dialogs-test");
+// Fixture grant on this host's session only: raw runs and input need an exact scope on the fixture origins.
+grantBrowserFixtureScope(host.session, loopbackOrigins(server.port));
 const url = (name: string) => `${baseUrl}/${name}`;
 
 async function open(name: string, page = name) {

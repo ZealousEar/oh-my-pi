@@ -57,6 +57,12 @@ describe("default live route", () => {
 		});
 	});
 
+	test("a saved device that is not connected leaves only its own side on the system default", () => {
+		expect(
+			defaultLiveRoute({ endpoints: [] }, HOST, { inputDevice: USB_MIC.id, outputDevice: "headset:output" }),
+		).toEqual({ kind: "host", inputDevice: USB_MIC.id });
+	});
+
 	test("a host without a microphone uses its only remote viewer", () => {
 		expect(defaultLiveRoute({ endpoints: [LAPTOP] }, HEADLESS, {})).toEqual({
 			kind: "remote",
@@ -118,6 +124,19 @@ describe("live device picker", () => {
 		expect(liveRouteChange("input", `host:${MAC_MIC.id}`, onHost, remote, HOST, choice)).toEqual({
 			route: { kind: "host", inputDevice: MAC_MIC.id, outputDevice: MAC_SPEAKER.id },
 			device: MAC_MIC.id,
+		});
+	});
+
+	test("a disconnected saved speaker neither breaks a microphone pick nor survives a speaker pick", () => {
+		const choice = { outputDevice: "headset:output" };
+		const onDefaults: LiveRoute = { kind: "host" };
+		expect(liveRouteChange("input", `host:${USB_MIC.id}`, onDefaults, remote, HOST, choice)).toEqual({
+			route: { kind: "host", inputDevice: USB_MIC.id },
+			device: USB_MIC.id,
+		});
+		// The default speaker already plays the call: the pick is stored without a reconnect.
+		expect(liveRouteChange("output", `host:${MAC_SPEAKER.id}`, onDefaults, remote, HOST, choice)).toEqual({
+			device: MAC_SPEAKER.id,
 		});
 	});
 
@@ -267,14 +286,23 @@ function assistant(text: string): AssistantMessage {
 }
 
 /** A call whose transports and remote viewer are fakes; each transport records its options and sends. */
-async function startRoutedCall(host: HostAudioDevices, history: AgentMessage[] = []) {
-	const call = routedCall(host, history);
+async function startRoutedCall(
+	host: HostAudioDevices,
+	history: AgentMessage[] = [],
+	settings: Record<string, unknown> = {},
+) {
+	const call = routedCall(host, history, undefined, settings);
 	await call.controller.start();
 	return call;
 }
 
 /** {@link startRoutedCall} before `start`, optionally over another remote audio service. */
-function routedCall(host: HostAudioDevices, history: AgentMessage[] = [], remoteAudio?: RemoteAudioEndpoints) {
+function routedCall(
+	host: HostAudioDevices,
+	history: AgentMessage[] = [],
+	remoteAudio?: RemoteAudioEndpoints,
+	settings: Record<string, unknown> = {},
+) {
 	const entries: {
 		type: string;
 		data: {
@@ -345,7 +373,7 @@ function routedCall(host: HostAudioDevices, history: AgentMessage[] = [], remote
 		session: {
 			modelRegistry: { authStorage: { credentials: { hasOAuth: () => true } } },
 			model: { provider: "openai-codex" },
-			settings: Settings.isolated({}),
+			settings: Settings.isolated(settings),
 			sessionId: "s1",
 			messages: history,
 			sessionManager: {
@@ -472,13 +500,17 @@ describe("live media routes", () => {
 		await call.controller.stop();
 	});
 
-	test("a remote viewer's media ending moves the call to the host", async () => {
-		const call = await startRoutedCall(HOST);
+	test("a remote viewer's media ending moves the call to the host's connected devices", async () => {
+		const call = await startRoutedCall(HOST, [], {
+			"live.inputDevice": USB_MIC.id,
+			"live.outputDevice": "headset:output",
+		});
 		call.remoteCalls[0]?.handlers.onEnded("viewer left");
 		await call.onHost;
 
 		expect(call.transports).toHaveLength(2);
 		expect(call.transports[1]?.options.sdpOffer).toBeUndefined();
+		expect(call.routes.at(-1)).toEqual({ kind: "host", inputDevice: USB_MIC.id });
 		// The viewer is gone: nothing is closed on it.
 		expect(call.closed).toEqual([]);
 		expect(call.terminal()).toBeUndefined();

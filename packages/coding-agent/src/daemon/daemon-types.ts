@@ -56,6 +56,8 @@ export interface ProcSpec {
 	 * it hidden: `windowsHide` would put `SW_HIDE` in its startup info, which Windows applies to its first window.
 	 */
 	window?: boolean;
+	/** Total wall-clock lifetime across restarts; the daemon stops the unit when it elapses. Absent = unbounded service. */
+	lifetimeMs?: number;
 }
 
 /** Serializable unit state: one row of the board. */
@@ -101,6 +103,8 @@ export interface UnitSnapshot {
 	 * command, its output is the file the process writes to, and it is never restarted.
 	 */
 	adopted?: boolean;
+	/** Absolute epoch-ms deadline fixed at first launch when the proc spec carries `lifetimeMs`; restarts do not move it. */
+	deadlineAt?: number;
 }
 
 /**

@@ -11,6 +11,7 @@
  * - `omp.status.*` (`seg`): a segment drawn from its look pieces.
  * - `omp.status.hook` (`text`): one extension status.
  */
+import { IS_OMPD_CHANNEL } from "@oh-my-pi/pi-utils/dirs";
 import type { UiNode } from "@oh-my-pi/pi-tui";
 import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import { stack } from "@oh-my-pi/pi-tui/term/painters/layout";
@@ -137,7 +138,11 @@ class LookPainter {
 
 	brand(since: number | null, tokens: string, awaiting: boolean | undefined, profile: string | undefined): string {
 		const tag = (glyph: string) => (profile ? (glyph ? `${glyph}-${profile}` : profile) : glyph);
-		if (since === null) return this.style(tokens, tag(this.#theme.symbols.icon("omp")));
+		if (since === null) {
+			// The ompd channel marks its brand (`πd`) so it reads apart from stock omp.
+			const omp = this.#theme.symbols.icon("omp");
+			return this.style(tokens, tag(omp && IS_OMPD_CHANNEL ? `${omp}d` : omp));
+		}
 		const cx = this.#cx;
 		const now = cx.now();
 		let glyph = this.#theme.symbols.symbol("cmd.question") || "?";

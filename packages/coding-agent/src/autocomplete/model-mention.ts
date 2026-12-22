@@ -45,6 +45,47 @@ export interface DiscoveryRetryRegistry extends ModelBrowserRegistry {
 	retryUnavailableDiscovery(): Promise<void> | undefined;
 }
 
+/** Models that external ACP agents offer for mentions, and the pass that asks agents not yet heard from. */
+export interface AcpMentionModels {
+	readonly models: readonly Model[];
+	probe(): Promise<void> | undefined;
+}
+
+/** The discovery passes still running, as one pass to wait for. */
+export function pendingMentionDiscovery(
+	registry: DiscoveryRetryRegistry,
+	acp: AcpMentionModels | undefined,
+): Promise<void> | undefined {
+	const retry = registry.retryUnavailableDiscovery();
+	const probe = acp?.probe();
+	if (retry && probe) return Promise.all([retry, probe]).then(() => {});
+	return retry ?? probe;
+}
+
+/**
+ * Append ACP agent models to a scope's rows as `<agent>/<model>`. The merged
+ * array keeps its identity while both inputs do, so rankers built on it are reused.
+ */
+export function createAcpItemMerger(
+	acp: AcpMentionModels | undefined,
+): (items: ModelBrowserItem[]) => ModelBrowserItem[] {
+	let cache: { items: ModelBrowserItem[]; models: readonly Model[]; merged: ModelBrowserItem[] } | undefined;
+	return items => {
+		const models = acp?.models;
+		if (!models || models.length === 0) return items;
+		if (cache?.items !== items || cache.models !== models) {
+			const taken = new Set(items.map(item => item.selector));
+			const extra: ModelBrowserItem[] = [];
+			for (const model of models) {
+				const selector = `${model.provider}/${model.id}`;
+				if (!taken.has(selector)) extra.push({ provider: model.provider, id: model.id, model, selector });
+			}
+			cache = { items, models, merged: [...items, ...extra] };
+		}
+		return cache.merged;
+	};
+}
+
 /** Whether an autocomplete prefix belongs to a model mention. */
 export function isModelMentionPrefix(prefix: string): boolean {
 	return prefix.startsWith("^");
@@ -169,15 +210,18 @@ export function createModelMentionSource(host: {
 	source: ModelBrowserSource;
 	registry: DiscoveryRetryRegistry;
 	scopedModels: () => ReadonlyArray<Model>;
+	acp?: AcpMentionModels;
 }): ModelMentionCandidateSource {
 	let ranker: ModelItemRanker | undefined;
 	let rankerProviderOrder: readonly string[] | undefined;
+	const mergeAcp = createAcpItemMerger(host.acp);
 	const rank = (query: string): ReadonlyArray<ModelBrowserItem> => {
 		const scope = buildSessionModelScope(host.source, host.registry, host.scopedModels());
-		if (!query.trim()) return scope.items;
+		const items = mergeAcp(scope.items);
+		if (!query.trim()) return items;
 		const providerOrder = host.source.modelProviderOrder;
-		if (ranker?.items !== scope.items || rankerProviderOrder !== providerOrder) {
-			ranker = new ModelItemRanker(scope.items, {
+		if (ranker?.items !== items || rankerProviderOrder !== providerOrder) {
+			ranker = new ModelItemRanker(items, {
 				roles: scope.roles,
 				mruOrder: scope.mruOrder,
 				affinity: buildSearchAffinity(providerOrder, scope.roles, scope.mruOrder),
@@ -196,7 +240,10 @@ export function createModelMentionSource(host: {
 		}
 		return availableIds;
 	};
-	return Object.assign(rank, { availableModelIds, retryDiscovery: () => host.registry.retryUnavailableDiscovery() });
+	return Object.assign(rank, {
+		availableModelIds,
+		retryDiscovery: () => pendingMentionDiscovery(host.registry, host.acp),
+	});
 }
 
 function sameModels(previous: readonly Model[] | undefined, next: readonly Model[]): boolean {

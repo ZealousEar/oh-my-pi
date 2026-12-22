@@ -7,10 +7,12 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import path from "node:path";
-import { prompt, Snowflake } from "@oh-my-pi/pi-utils";
+import { $which, getAgentDir, prompt, Snowflake } from "@oh-my-pi/pi-utils";
 import { shortenPath } from "../utils/render-utils";
 import { modelKind } from "@oh-my-pi/pi-catalog/types";
+import { bucketRules } from "../capability/rule-buckets";
 import {
+	normalizeModelPatternList,
 	resolveAgentModelSelection,
 	resolveConfiguredModelPatterns,
 	resolveExplicitModelRole,
@@ -27,6 +29,8 @@ import { type ServiceTierInheritSettingValue, validateAgentServiceTierOverrides 
 import type { Settings } from "../config/settings";
 import { isProviderEnabled } from "../capability";
 import type { EffectiveExtensionRoots } from "../capability/types";
+import { TtsrManager } from "../export/ttsr";
+import { cfgTtsr } from "../export/ttsr-settings";
 import type { CustomTool } from "../extensibility/custom-tools/types";
 import { sessionLocalProtocolOptions } from "../internal-urls/context";
 import { registerArtifactsDir } from "../internal-urls/registry-helpers";
@@ -39,12 +43,13 @@ import salvagedChildHintTemplate from "../prompts/tools/salvaged-child-hint.md" 
 import { AgentLifecycleManager } from "../registry/agent-lifecycle";
 import { AgentRegistry, MAIN_AGENT_ID } from "../registry/agent-registry";
 import { journalCompletion } from "../session/model-usage-journal";
-import { AUTO_THINKING, type TaskEffort } from "../thinking/levels";
+import { AUTO_THINKING, resolveTaskEffortLevel, type TaskEffort } from "../thinking/levels";
 import type { ToolSession } from "../tools";
 import { owningSessionId } from "../tools/session-id";
 import { isSessionIrcEnabled } from "../irc/messaging";
 import { buildOutputValidator } from "../tools/output-schema-validator";
 import { trackLateCleanup } from "../utils/late-cleanup";
+import { runAcpSubagent } from "./acp/backend";
 import { type DiscoveryResult, discoverAgents, getAgent } from "./discovery";
 import { renderStepPrompts } from "./steps";
 import {
@@ -71,7 +76,7 @@ import type { PromptCacheFanoutMember } from "./prompt-cache-fanout";
 import { ovnfsWorkspace } from "./ovnfs";
 import { spawnRootSessionId } from "./root-session";
 import { resolveSpawnPolicy, spawnDenial } from "./spawn-policy";
-import type { AgentDefinition } from "./types";
+import { type AgentDefinition, canSpawnAtDepth } from "./types";
 import type {
 	AgentProgress,
 	SingleResult,
@@ -92,6 +97,8 @@ import {
 	cfgTaskIsolationApply,
 	cfgTaskIsolationEnabled,
 	cfgTaskIsolationMerge,
+	cfgTaskMaxEffort,
+	cfgTaskMaxRecursionDepth,
 	cfgTaskPerCallModel,
 	ovnfsCommand,
 	perCallModelEnabled,
@@ -102,6 +109,15 @@ import {
 	PerCallModelError,
 	type PerCallModelGrants,
 } from "./model-approval";
+import { runPaneSubagent } from "./pane/herdr-backend";
+import {
+	PANE_PREREQUISITE_HINT,
+	type PaneCapabilityProbe,
+	preflightPaneBackend,
+	readPaneBackendConfig,
+	requestPaneBackend,
+} from "./pane/preflight";
+import { resolveSubagentToolPolicy } from "./subagent-tool-policy";
 
 /** A selected schema paired with its source and enforcement mode. */
 export interface StructuredSubagentSchemaResolution {
@@ -196,6 +212,12 @@ export interface StructuredSubagentRequest {
 	/** Workpool items accepted by the child yield tool during this turn. */
 	workPoolYieldItems?: WorkPoolYieldItem[];
 	signal?: AbortSignal;
+	/**
+	 * Per-spawn request for a visible pane-hosted child (see
+	 * `task.paneBackend`). Presence of `true` makes the pane backend mandatory:
+	 * a failed preflight is an error, not a silent native fallback.
+	 */
+	visible?: boolean;
 	onProgress?: (progress: AgentProgress) => void;
 	/** See {@link ExecutorOptions.onToolResult}. */
 	onToolResult?: (result: SubagentToolResult) => void;
@@ -1062,6 +1084,185 @@ function describeSalvagedWork(result: SingleResult): string {
 }
 
 /**
+ * The runner for the external ACP agent this subagent's definition names, or
+ * undefined for a native definition.
+ *
+ * The external agent is another harness, so every parent-side capability it
+ * cannot honour is rejected here rather than quietly lost.
+ */
+function resolveAcpBackend(args: {
+	request: StructuredSubagentRequest;
+	policy: EffectiveSubagentPolicy;
+	options: ExecutorOptions;
+}): ((options: ExecutorOptions) => Promise<SingleResult>) | undefined {
+	const { request, policy, options } = args;
+	const backend = policy.effectiveAgent.acp;
+	if (!backend) return undefined;
+	const unsupported = [
+		request.visible === true && "a visible pane",
+		policy.schema.source !== "none" && "an output schema",
+		policy.planMode && "plan mode's read-only tool restriction",
+		options.restrictToolNames === true && "a restricted tool session",
+		(request.customTools?.length ?? 0) > 0 && "kernel-defined tools",
+		Boolean(policy.effectiveAgent.advisor) && "an advisor",
+		Boolean(policy.effectiveAgent.prewalk) && "prewalk",
+	].filter(entry => typeof entry === "string");
+	if (unsupported.length > 0) {
+		throw new StructuredSubagentError(
+			"preflight",
+			`Agent "${policy.agent.name}" runs as an external ACP agent (\`${backend.command}\`), which cannot honour: ${unsupported.join(", ")}.`,
+		);
+	}
+	const executable = path.isAbsolute(backend.command) ? backend.command : $which(backend.command);
+	if (!executable) {
+		throw new StructuredSubagentError(
+			"preflight",
+			`Agent "${policy.agent.name}" needs \`${backend.command}\` on PATH to run as an external ACP agent.`,
+		);
+	}
+	return runOptions => runAcpSubagent({ backend, executable, options: runOptions, session: request.session });
+}
+
+/**
+ * Run this subagent in a visible HerdR pane when the spawn asks for one, or
+ * return undefined to keep the native in-process backend.
+ *
+ * The pane child is a separate interactive omp process, so every parent-side
+ * capability it cannot honour is rejected here rather than quietly lost. An
+ * explicit request (`visible: true`, `task.paneBackend=herdr`) that fails
+ * preflight is an error; only `auto` falls back to native.
+ */
+async function runPaneBackendIfRequested(args: {
+	request: StructuredSubagentRequest;
+	policy: EffectiveSubagentPolicy;
+	options: ExecutorOptions;
+	id: string;
+}): Promise<SingleResult | undefined> {
+	const { request, policy, options, id } = args;
+	const config = readPaneBackendConfig(request.session.settings);
+	const wanted = requestPaneBackend({
+		config,
+		...(request.visible !== undefined ? { visible: request.visible } : {}),
+	});
+	if (!wanted.use) return undefined;
+
+	const { effectiveAgent } = policy;
+	const capabilities: PaneCapabilityProbe = {
+		outputSchema: policy.schema.source !== "none",
+		isolated: policy.isIsolated,
+		customTools: (request.customTools?.length ?? 0) > 0,
+		// A declared spawn allowlist (and the matching self-recursion block) is
+		// enforced by the parent's own tool wiring. A fresh omp session in a pane
+		// has neither, so only the permissive bundled `*` policy survives; its
+		// depth budget is forwarded below as a settings overlay.
+		nestedSpawn:
+			Array.isArray(effectiveAgent.spawns) &&
+			canSpawnAtDepth(cfgTaskMaxRecursionDepth.get(request.session.settings), request.session.taskDepth ?? 0),
+		mcpProxies: options.enableMCP === true && (options.mcpManager?.getConnectedServers().length ?? 0) > 0,
+		advisor: Boolean(effectiveAgent.advisor),
+		prewalk: Boolean(effectiveAgent.prewalk),
+		restrictedSession: options.restrictToolNames === true,
+	};
+
+	// The child runs with exactly this process's agent dir, so preflight checks
+	// the integration there rather than wherever HerdR's own environment points.
+	const agentDir = getAgentDir();
+	const preflight = await preflightPaneBackend({
+		config,
+		cwd: options.cwd,
+		capabilities,
+		agentDir,
+		...(request.signal ? { signal: request.signal } : {}),
+	});
+	if (!preflight.ok) {
+		if (!wanted.strict) return undefined;
+		throw new StructuredSubagentError(
+			"preflight",
+			`${preflight.reason}. To run this subagent in a visible pane, ${PANE_PREREQUISITE_HINT}.`,
+		);
+	}
+
+	// The same tool and spawn contract the native executor computes: `task`
+	// added/removed by depth, `exec` expanded. Restricted parents were rejected
+	// by preflight above, so the child is an ordinary session; an explicit
+	// empty allowlist still reaches it as `[]`.
+	const toolPolicy = resolveSubagentToolPolicy({
+		agent: effectiveAgent,
+		settings: request.session.settings,
+		parentDepth: request.session.taskDepth ?? 0,
+		structured: policy.structured,
+	});
+	// A pane child starts at depth 0 in its own process, so its
+	// `task.maxRecursionDepth` is lowered to the budget the native child would
+	// have had at its real depth; a disabled spawn policy leaves it none.
+	const childMaxRecursionDepth =
+		toolPolicy.spawns === ""
+			? 0
+			: toolPolicy.maxRecursionDepth < 0
+				? undefined
+				: toolPolicy.maxRecursionDepth - toolPolicy.childDepth;
+	const patterns = normalizeModelPatternList(policy.modelOverride ?? effectiveAgent.model);
+	// Precedence mirrors the native executor: caller `effort` beats the agent's
+	// static selector. Without a resolved model the coarse effort maps over the
+	// canonical range; the child clamps it to what its model supports.
+	const thinkingLevel =
+		request.effort !== undefined
+			? resolveTaskEffortLevel(undefined, request.effort, cfgTaskMaxEffort.get(request.session.settings))
+			: effectiveAgent.thinkingLevel;
+	// A pane child is a fresh top-level omp process: it re-discovers unscoped
+	// rules from disk itself, but as `main`, so the parent's rules scoped to
+	// this agent never reach it. Bucket the parent's discovery result exactly
+	// as an in-process child would (same disable/builtin/TTSR precedence) and
+	// ship only the agent-scoped always-apply bodies, so nothing is duplicated.
+	const ttsrSettings = cfgTtsr.get(request.session.settings);
+	const { alwaysApplyRules } = bucketRules(options.rules ?? [], new TtsrManager(ttsrSettings), {
+		builtinRules: ttsrSettings.builtinRules,
+		disabledRules: ttsrSettings.disabledRules,
+		agentName: policy.agent.name.trim().toLowerCase(),
+	});
+	const scopedRules = alwaysApplyRules.filter(rule => rule.agents !== undefined && rule.agents.length > 0);
+	const outcome = await runPaneSubagent({
+		cli: preflight.cli,
+		target: preflight.target,
+		...(preflight.socketPath ? { socketPath: preflight.socketPath } : {}),
+		id,
+		index: request.index ?? 0,
+		agentName: policy.agent.name,
+		agentSource: policy.agent.source,
+		systemPrompt: effectiveAgent.systemPrompt,
+		...(scopedRules.length > 0 ? { rules: scopedRules.map(rule => rule.content) } : {}),
+		task: options.task,
+		assignment: options.assignment ?? request.assignment.trim(),
+		...(options.description ? { description: options.description } : {}),
+		cwd: options.cwd,
+		artifactsDir: options.artifactsDir ?? "",
+		...(patterns.length > 0
+			? { modelPatterns: patterns }
+			: policy.modelRole
+				? { modelPatterns: [`@${policy.modelRole}`] }
+				: {}),
+		...(policy.modelOverride ? { modelOverride: policy.modelOverride } : {}),
+		...(policy.modelRole ? { modelRole: policy.modelRole } : {}),
+		...(toolPolicy.toolNames !== undefined ? { toolNames: toolPolicy.toolNames } : {}),
+		...(thinkingLevel ? { thinkingLevel } : {}),
+		...(childMaxRecursionDepth !== undefined ? { childMaxRecursionDepth } : {}),
+		readyTimeoutMs: config.readyTimeoutMs,
+		promptTimeoutMs: config.promptTimeoutMs,
+		keepPane: config.keepPane,
+		// HerdR's server may have been started from a different environment, so
+		// the child pane inherits this process's toolchain path and agent dir.
+		paneEnv: {
+			...(process.env.PATH ? { PATH: process.env.PATH } : {}),
+			PI_CODING_AGENT_DIR: agentDir,
+		},
+		...(request.signal ? { signal: request.signal } : {}),
+		...(request.onProgress ? { onProgress: request.onProgress } : {}),
+		env: process.env,
+	});
+	return outcome.result;
+}
+
+/**
  * Execute a validated subagent. Preflight errors occur before any artifact
  * lease or child dispatch; callers keep responsibility for their result text.
  */
@@ -1105,8 +1306,16 @@ export async function runStructuredSubagent(request: StructuredSubagentRequest):
 		// does not keep it), so its transcript outlives the delivered result for as long as it can be revived.
 		if (temporaryHolds) baseOptions.onRelease = temporaryHolds.releaseAgent;
 		baseOptions.planReference = await loadPlanReference(request, policy);
+		// Execution backend selection. An external ACP agent and the pane backend
+		// are alternatives to the native in-process session, chosen only after
+		// policy, artifacts, and the id are resolved, so every backend sees
+		// exactly the same decisions.
+		const runAcp = resolveAcpBackend({ request, policy, options: baseOptions });
+		const backendResult = runAcp
+			? undefined
+			: await runPaneBackendIfRequested({ request, policy, options: baseOptions, id });
 		let isolationContext: IsolationContext | null = null;
-		if (policy.isIsolated) {
+		if (!backendResult && policy.isIsolated) {
 			try {
 				isolationContext = await prepareIsolationContext(request.session.cwd);
 			} catch (error) {
@@ -1130,12 +1339,16 @@ export async function runStructuredSubagent(request: StructuredSubagentRequest):
 				: undefined;
 		let result: SingleResult;
 		try {
-			if (!isolationContext) {
-				result = await runSubprocess(baseOptions);
+			if (backendResult) {
+				result = backendResult;
+				onSubprocessResult?.(result);
+			} else if (!isolationContext) {
+				result = await (runAcp ?? runSubprocess)(baseOptions);
 				onSubprocessResult?.(result);
 			} else {
 				result = await runIsolatedSubprocess({
 					baseOptions,
+					...(runAcp ? { runAgent: runAcp } : {}),
 					context: isolationContext,
 					openWorkspace: openIsolatedWorkspace(request.session),
 					agentId: id,

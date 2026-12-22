@@ -81,6 +81,19 @@ export const COMPACTION_METHOD_DEFS: readonly CompactionMethodDef[] = [
 		manualOverrides: { methodOrder: ["shake"] },
 	},
 	{
+		value: "semantic-shake",
+		label: "Semantic shake",
+		description:
+			"Like Shake, but a bounded judgment keeps the tool results still needed for the current goal (opt-in: sends selected tool output to the judgment backend when reduction.egress allows)",
+		modeDescription:
+			"Elide only the tool results a bounded judgment says the task no longer needs (opt-in: sends tool output to the judgment backend when reduction.egress allows)",
+		requiresWarmPrefix: false,
+		autoAction: "semantic-shake",
+		engineStrategy: "shake",
+		rejectsFocus: true,
+		manualOverrides: { methodOrder: ["semantic-shake"] },
+	},
+	{
 		value: "smolscan",
 		label: COMPACTION_LABELS.smolscan.pending,
 		description: "Have the @smol model scan the turn index, mark key turns verbatim, and deliver a grounded digest",
@@ -197,6 +210,7 @@ export function isCompactionMethodUsable(
 		case "spotlight":
 			return availability?.spotlightAvailable !== false;
 		case "shake":
+		case "semantic-shake":
 		case "smolscan":
 		case "soft":
 			return true;
@@ -245,7 +259,7 @@ export function resolveIdleCompactionPlan(
 
 /**
  * First configured method a threshold pass would run, or undefined when it is
- * local/prefix-free (`snapcompact`/`shake`/`spotlight`/`smolscan`) — those do not
+ * local/prefix-free (`snapcompact`/`shake`/`semantic-shake`/`spotlight`/`smolscan`) — those do not
  * speculate against the active model's prefix.
  */
 export function resolveSpeculationMethod(

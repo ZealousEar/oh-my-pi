@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- The welcome banner shows an `ompd` wordmark when the process runs under the `ompd` channel launcher (`OMP_CHANNEL=ompd`), so fork and stock sessions are told apart at a glance.
+
 ## [19.8.7] - 2026-12-21
 
 ### Added
@@ -133,6 +137,9 @@
 
 - Fixed a pre-painted hyperlink splitting when its OSC 8 target contains Markdown-sensitive characters, such as `@` in an email-like path ([#22350](https://github.com/can1357/oh-my-pi/pull/22350) by [@nurseiit](https://github.com/nurseiit))
 - Fixed an issue on Windows where the TUI could freeze and stop responding to keyboard input, including Esc, if the terminal stopped reading output ([#22230](https://github.com/can1357/oh-my-pi/issues/22230)).
+### Fixed
+
+- Fixed Herdr desktop panes with `PI_TUI_RESIZE_IN_PLACE=0` flickering through old transcript when the pane size keeps flipping back and forth
 
 ## [19.4.9] - 2026-12-08
 

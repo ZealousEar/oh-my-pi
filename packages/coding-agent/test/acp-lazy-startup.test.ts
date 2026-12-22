@@ -392,7 +392,7 @@ describe("ACP lazy startup", () => {
 		const workspace = await acp.workspace();
 		await Bun.write(
 			path.join(workspace, ".omp/config.yml"),
-			`enabledModels:\n  - ${chat}\n  - ${OPENROUTER}\nmodelRoles:\n  default: ${chat}\nmodelPreset: p\nmodelPresets:\n  p:\n    modelRoles:\n      default: ${OPENROUTER}\n`,
+			`enabledModels:\n  - ${chat}\n  - ${OPENROUTER}\nmodelRoles:\n  default: ${chat}\nmodelPreset: p\nmodelPresets:\n  p:\n    version: 1\n    roles:\n      default: ${OPENROUTER}\n    fallbackChains: {}\n    cycleOrder: [smol, default, slow]\n    defaultThinkingLevel: medium\n`,
 		);
 		let model: Model | undefined;
 		await expect(

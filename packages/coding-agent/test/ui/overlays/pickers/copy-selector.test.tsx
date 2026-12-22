@@ -121,7 +121,8 @@ test("the Copy picker accepts the whole turn or copies the raw text of the click
 	await using copy = await showCopy("copy", [entry("u", null, { role: "user", content: text, timestamp: 1 })]);
 	const { ui, contents, send } = copy;
 	send("action", "pick");
-	const preview = ui.node("section", "b0");
+	// b0 is the "more" paragraph, b1 the fence.
+	const preview = ui.node("section", "b1");
 	// Tern handles the reserved `copy` action locally, bypassing the shared handoff.
 	expect(preview.p.actions).toMatchObject({ click: "pick" });
 	send("action", "pick", preview.id);
@@ -161,11 +162,12 @@ test("the native transcript picker previews the selected code block and hands of
 });
 
 test("activating a turn without blocks accepts it at once", async () => {
+	// A heading is not a paragraph, so the turn has no blocks (a prose paragraph is itself a block).
 	await using copy = await showCopy("annotate", [
-		entry("plain", null, { role: "user", content: "plain prose", timestamp: 1 }),
+		entry("plain", null, { role: "user", content: "# Plain heading", timestamp: 1 }),
 	]);
 	copy.send("activate", "plain");
-	expect(copy.contents()).toEqual(["plain prose"]);
+	expect(copy.contents()).toEqual(["# Plain heading"]);
 });
 
 pickerSuite({

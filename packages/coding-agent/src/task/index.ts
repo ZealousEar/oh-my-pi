@@ -82,6 +82,7 @@ import {
 	cfgTaskMaxRuntimeMs,
 	cfgTaskSpeculativeLaunch,
 	cfgTaskSteps,
+	cfgTaskPaneBackend,
 	cfgTaskStructured,
 	perCallModelEnabled,
 } from "./settings";
@@ -194,6 +195,8 @@ function renderDescription(options: TaskDescriptionOptions): string {
 				configured.models?.length === 1 &&
 				configured.models[0] === agent.model?.[0],
 			readOnly: isReadOnlyAgent(agent),
+			// An external agent brings its own tools; `tools` is only what omp lends it.
+			externalCommand: agent.acp?.command,
 			// Declared grant so the spawner routes on capability (e.g. no shell); unset = full toolset.
 			// `yield` is internal plumbing, never a capability the spawner routes on.
 			tools: agent.tools?.filter(tool => tool !== "yield"),
@@ -462,6 +465,11 @@ function spawnParamsFor(params: TaskParams, item: TaskItem, defaultAgent: string
 	if ("tools" in item) spawn.tools = item.tools;
 	if ("effort" in item) spawn.effort = item.effort;
 	if ("model" in item) spawn.model = item.model;
+	if (item.visible !== undefined) {
+		spawn.visible = item.visible;
+	} else if (params.visible !== undefined) {
+		spawn.visible = params.visible;
+	}
 	if (item.isolated !== undefined) {
 		spawn.isolated = item.isolated;
 	} else if ("isolated" in params) {
@@ -918,6 +926,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 			structured: this.#isStructured(),
 			steps: cfgTaskSteps.get(this.session.settings),
 			perCallModel: perCallModelEnabled(this.session.settings, "task"),
+			visibleEnabled: cfgTaskPaneBackend.get(this.session.settings) !== "native",
 			defaultAgent: this.#defaultAgent(),
 		});
 	}
@@ -1655,8 +1664,8 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 				sessionFile: this.session.getSessionFile() ?? undefined,
 				sessionStorage: this.session.sessionManager?.getStorage?.(),
 			};
-			const transcriptAvailable = await hasResolvableTranscript(agentId, caller);
 			const candidate = AgentRegistry.global().get(agentId);
+			const transcriptAvailable = await hasResolvableTranscript(agentId, caller);
 			const ref =
 				candidate && agentTranscriptStorage(candidate) === callerTranscriptStorage(caller) ? candidate : undefined;
 			return `\n\n${prompt.render(taskFollowUpTemplate, {
@@ -1664,7 +1673,14 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 				aborted,
 				isolated,
 				ircEnabled,
-				resumable: !isolated && transcriptAvailable && (Boolean(ref?.session) || isResumable(ref)),
+				resumable:
+					!isolated &&
+					// An external ACP agent's transcript revives nothing: it takes messages through its bus
+					// receiver while it is listed running or idle.
+					(candidate?.runsElsewhere
+						? (candidate.status === "idle" || candidate.status === "running") &&
+							IrcBus.existing()?.hasReceiver(agentId) === true
+						: transcriptAvailable && (Boolean(ref?.session) || isResumable(ref))),
 				transcriptAvailable,
 			})}`;
 		};
@@ -2056,6 +2072,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 				invokedAt: launchTiming?.invokedAt,
 				acquiredAt: launchTiming?.acquiredAt,
 				...this.#sessionRunParams(params),
+				...(params.visible !== undefined ? { visible: params.visible } : {}),
 				signal,
 				...(tools ? { onToolResult: (result: SubagentToolResult) => appendToolResult(tools, result) } : {}),
 				...(onWakeJob ? { onWakeJob } : {}),

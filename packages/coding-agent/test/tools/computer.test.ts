@@ -11,6 +11,7 @@ import { executeJs } from "@oh-my-pi/pi-coding-agent/eval/js/executor";
 import { disposeAllKernelSessions, executePython } from "@oh-my-pi/pi-coding-agent/eval/py/executor";
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
 import * as actJudge from "@oh-my-pi/pi-coding-agent/tools/act/decide";
+import { grantAutomationScope } from "@oh-my-pi/pi-coding-agent/tools/automation-policy";
 import { computerApproval, createComputerPrelude } from "@oh-my-pi/pi-coding-agent/tools/computer";
 import { isReadOnlyComputerCall, renderComputerCall } from "@oh-my-pi/pi-coding-agent/tools/computer/call";
 import {
@@ -574,15 +575,27 @@ afterAll(async () => {
 	await disposeAllKernelSessions();
 });
 
-function toolSession(settings: Record<string, unknown> = {}): ToolSession {
-	return {
+/** Session with a user-granted desktop scope so the routing fixtures exercise helpers, not the automation gate. */
+function toolSession(settings: Record<string, unknown> = {}, overrides: Partial<ToolSession> = {}): ToolSession {
+	const session: ToolSession = {
 		cwd: import.meta.dir,
 		hasUI: false,
 		tuiTranscript: true, // local test host; only explicitly supplied confirmation contexts have a UI
 		settings: Settings.isolated({ "computer.enabled": true, ...settings }),
 		getSessionFile: () => null,
 		getSessionSpawns: () => null,
+		...overrides,
 	};
+	grantAutomationScope(session, {
+		surface: "computer",
+		targets: ["Code", "desktop"],
+		actions: ["*", "computer.run"],
+		consequential: false,
+		rawAccess: "broad",
+		desktopAccess: "broad",
+		task: "computer test fixture",
+	});
+	return session;
 }
 
 /** A controller whose runs return nothing, for tests of the host facade alone. */
@@ -653,7 +666,7 @@ const jsWorker = (native: NativeDesktopSession, hooks?: RealmHooks) => {
 /** Runs Python cells in a real kernel whose session offers the prelude `define` builds. */
 function python(define: (session: ToolSession) => EvalPreludeDefinition) {
 	let definitions: readonly EvalPreludeDefinition[] = [];
-	const session: ToolSession = { ...toolSession(), getEvalPreludes: () => definitions };
+	const session = toolSession({}, { getEvalPreludes: () => definitions });
 	definitions = [define(session)];
 	return (code: string | string[]) =>
 		executePython(Array.isArray(code) ? code.join("\n") : code, {
@@ -769,7 +782,7 @@ describe("computer prelude", () => {
 
 	it("updates the open cursor through visibility changes and forwards Main's palette reset", async () => {
 		let agent: string | null = "CursorScout";
-		const session = { ...toolSession(), getAgentId: () => agent };
+		const session = toolSession({}, { getAgentId: () => agent });
 		const setAgentCursorAppearance = vi.fn();
 		const host = supervisor(() => liveWorker(Object.assign(new FakeNativeSession(), { setAgentCursorAppearance })), {
 			session,
@@ -806,7 +819,7 @@ describe("computer prelude", () => {
 
 	it("keeps partial failure evidence through JavaScript and Python Eval", async () => {
 		let definitions: readonly EvalPreludeDefinition[] = [];
-		const session: ToolSession = { ...toolSession(), getEvalPreludes: () => definitions };
+		const session = toolSession({}, { getEvalPreludes: () => definitions });
 		const host = supervisor(() => liveWorker(new FakeNativeSession()), { session });
 		definitions = [createComputerPrelude(session, () => host)];
 		const code = `computer.run("console.log('MARK'); await desktop.screenshot(); throw new TypeError('stop after act')")`;
@@ -852,6 +865,7 @@ describe("computer prelude", () => {
 			[{ action: "call", chain: [], read_only: true }, invalid],
 			[{ action: "run" }, oneOf],
 			[{ action: "run", code: "1", fn: "() => 1" }, oneOf],
+			[{ action: "run", code: "return 1" }, "Computer mutation denied: no focused desktop window is available."],
 			[call(["launch"]), 'Unknown desktop method "launch"'],
 		] as Array<[unknown, string]>) {
 			await expect(prelude.invoke(parameters, context)).rejects.toThrow(message);
@@ -892,21 +906,38 @@ describe("computer prelude", () => {
 		const calls: Array<{ code: string; timeoutMs: number; snapshot: ComputerSessionSnapshot; signal?: AbortSignal }> =
 			[];
 		const session = toolSession();
-		const prelude = createComputerPrelude(session, () => ({
-			...IDLE_CONTROLLER,
-			async run(code, timeoutMs, runSnapshot, signal) {
-				calls.push({ code, timeoutMs, snapshot: runSnapshot, signal });
-				return {
-					displays: [
-						{ type: "text", text: "captured" },
-						{ type: "image", data: "iVBORw==", mimeType: "image/png" },
-					],
-					returnValue: { windows: 1 },
-					screenshots: [],
-					capabilities,
-				};
+		const probed: string[] = [];
+		const focusedWindowCode = renderComputerCall([{ method: "focusedWindow", args: [] }]);
+		const prelude = createComputerPrelude(
+			session,
+			() => ({
+				...IDLE_CONTROLLER,
+				async run(code, timeoutMs, runSnapshot, signal) {
+					if (code === focusedWindowCode) {
+						return { displays: [], returnValue: { id: "42", app: "Code", title: "Editor" }, screenshots: [] };
+					}
+					calls.push({ code, timeoutMs, snapshot: runSnapshot, signal });
+					return {
+						displays: [
+							{ type: "text", text: "captured" },
+							{ type: "image", data: "iVBORw==", mimeType: "image/png" },
+						],
+						returnValue: { windows: 1 },
+						screenshots: [],
+						capabilities,
+					};
+				},
+				async capabilities() {
+					return capabilities;
+				},
+			}),
+			{
+				detectDriver: async () => {
+					probed.push("detect");
+					return { installed: false, searched: ["cua-driver (PATH)"] };
+				},
 			},
-		}));
+		);
 		const abort = new AbortController();
 		const context = { session, toolCallId: "computer-run", signal: abort.signal };
 
@@ -915,14 +946,12 @@ describe("computer prelude", () => {
 			context,
 		);
 		expect(calls[0]).toMatchObject({
-			code: "await desktop.windows()",
 			timeoutMs: 7_000,
 			snapshot: { readOnly: true, display: "active" },
 			signal: abort.signal,
 		});
 		expect(result.content).toEqual([{ type: "text", text: "captured" }, PNG_BLOCK]);
 		expect(result.details).toMatchObject({
-			code: "await desktop.windows()",
 			readOnly: true,
 			backend: "fake",
 			value: { windows: 1 },
@@ -932,17 +961,18 @@ describe("computer prelude", () => {
 			{ action: "run", fn: "(_scope, count) => count", args: [7] },
 			context,
 		);
-		expect(calls[1]?.code).toBe("return await ((_scope, count) => count)({ desktop, computer, wait, assert }, 7);");
+		// A mutating direct run carries the focused-window guard ahead of the caller's program.
+		expect(calls[1]?.code).toContain(
+			"return await ((_scope, count) => count)({ desktop, computer, wait, assert }, 7);",
+		);
 		expect(functionResult.details).toMatchObject({ value: { windows: 1 } });
 
 		await prelude.invoke(call(["window", "42"], ["ax", { maxDepth: 3 }]), context);
 		await prelude.invoke({ ...call(["press", "cmd+s"]), timeout: 9 }, context);
 		expect(calls[2]).toMatchObject({
-			code: 'return await desktop.windowAccess("42").ax({"maxDepth":3});',
 			snapshot: { readOnly: true },
 		});
 		expect(calls[3]).toMatchObject({
-			code: 'return await desktop.press("cmd+s");',
 			timeoutMs: 9_000,
 			snapshot: { readOnly: false },
 		});
@@ -953,22 +983,31 @@ describe("computer prelude", () => {
 			prelude.invoke({ action: "run", code: "await desktop.windows()" }, { ...context, signal: cancelled.signal }),
 		).rejects.toMatchObject({ name: "ToolAbortError" });
 		expect(calls).toHaveLength(4);
+		// Capabilities report Cua Driver detection through the injected seam; the real host is never probed.
+		const capabilityResult = await prelude.invoke({ action: "capabilities" }, context);
+		expect(capabilityResult.details).toMatchObject({ ...capabilities, driver: { installed: false } });
+		expect(probed).toEqual(["detect"]);
 	});
 
 	it("returns capabilities without displaying a second copy", async () => {
 		const session = toolSession();
-		const prelude = createComputerPrelude(session, () => ({
-			...IDLE_CONTROLLER,
-			async capabilities() {
-				return capabilities;
-			},
-		}));
+		const driver = { installed: false as const, searched: ["cua-driver (PATH)"] };
+		const prelude = createComputerPrelude(
+			session,
+			() => ({
+				...IDLE_CONTROLLER,
+				async capabilities() {
+					return capabilities;
+				},
+			}),
+			{ detectDriver: async () => driver },
+		);
 		const output: unknown[] = [];
 		const run = jsRealm(prelude, session, {
 			log: text => output.push(text),
 			onResult: result => output.push(...result.content),
 		});
-		expect(await run("computer.capabilities()")).toEqual(capabilities);
+		expect(await run("computer.capabilities()")).toEqual({ ...capabilities, driver });
 		expect(output).toEqual([]);
 	});
 
@@ -2382,7 +2421,7 @@ const CLICK = call(["window", "42"], ["click", 1, 2]);
 function escapeHarness() {
 	const native = new EscapeNativeSession();
 	const ownerId = `escape-owner-${crypto.randomUUID()}`;
-	const session: ToolSession = { ...toolSession(), getEvalKernelOwnerId: () => ownerId };
+	const session = toolSession({}, { getEvalKernelOwnerId: () => ownerId });
 	const runListeners = new Set<() => void>();
 	const sent = {
 		types: [] as string[],
@@ -3227,7 +3266,11 @@ describe("expanded computer APIs", () => {
 				try { await next(); } catch {}
 			}
 			return 1;`;
-		const reads = native.capabilityReads;
+		// Counted from the Escape: the focused-window authorization run before the script reads them once.
+		let reads = -1;
+		native.onEscape = () => {
+			reads = native.capabilityReads;
+		};
 		await expect(prelude.invoke({ action: "run", code }, context)).rejects.toThrow(ESCAPE_STOPPED_MESSAGE);
 		expect(native.clickCount).toBe(0);
 		expect(native.operations).toEqual([]);
@@ -3925,10 +3968,14 @@ describe("display hold follows the agent turn", () => {
 		const owner = `computer-turn-${crypto.randomUUID()}`;
 		const snapshots: ComputerSessionSnapshot[] = [];
 		const releases: number[] = [];
-		const session: ToolSession = { ...toolSession(), getEvalKernelOwnerId: () => owner };
+		const session = toolSession({}, { getEvalKernelOwnerId: () => owner });
+		const focusedWindowCode = renderComputerCall([{ method: "focusedWindow", args: [] }]);
 		const prelude = createComputerPrelude(session, () => ({
 			...IDLE_CONTROLLER,
-			async run(_code, _timeoutMs, runSnapshot) {
+			async run(code, _timeoutMs, runSnapshot) {
+				if (code === focusedWindowCode) {
+					return { displays: [], returnValue: { id: "42", app: "Code", title: "Editor" }, screenshots: [] };
+				}
 				snapshots.push(runSnapshot);
 				return { displays: [], returnValue: undefined, screenshots: [] };
 			},

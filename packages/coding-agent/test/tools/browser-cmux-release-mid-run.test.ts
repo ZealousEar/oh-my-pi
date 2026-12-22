@@ -15,19 +15,20 @@ import { encodeRawPng } from "@oh-my-pi/pi-coding-agent/utils/png-encode";
 import { TempDir } from "@oh-my-pi/pi-utils";
 import * as logger from "@oh-my-pi/pi-utils/logger";
 import { mockCmux, releaseBrowserTestTabs } from "../helpers/Ucodingagen3";
+import { grantBrowserFixtureScope } from "./browser-scope";
 
 const name = "cmux-test-tab";
 async function open(screenshotDir?: string) {
 	const cwd = os.tmpdir();
 	const browser = await acquireBrowser({ kind: "cmux", socketPath: `/tmp/${name}.sock`, surface: name }, { cwd });
 	const { tab } = await acquireTab(name, browser, { timeoutMs: 5_000, ownerSessionId: "session-cmux-test" });
-	const session: ToolSession = {
+	const session: ToolSession = grantBrowserFixtureScope({
 		cwd,
 		hasUI: false,
 		settings: Settings.isolated({ "browser.screenshotDir": screenshotDir }),
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
-	};
+	});
 	return { tab, run: (code: string, timeoutMs = 5_000) => runInTab(name, { code, timeoutMs, session }) };
 }
 

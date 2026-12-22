@@ -22,6 +22,7 @@ import { ToolAbortError, ToolError } from "@oh-my-pi/pi-coding-agent/tools/tool-
 import { isEnoent } from "@oh-my-pi/pi-utils";
 import type { Browser, Page } from "puppeteer-core";
 import { rejectionOf } from "../helpers/rejection";
+import { grantBrowserFixtureScope } from "./browser-scope";
 import { chromiumAvailable } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
@@ -33,23 +34,26 @@ async function tempDir(prefix = "omp-browser-download-test-"): Promise<string> {
 	return directory;
 }
 
-function browserHost(settings: Record<string, unknown> = {}) {
-	const session: ToolSession = {
-		cwd: process.cwd(),
-		hasUI: false,
-		getSessionFile: () => null,
-		getSessionSpawns: () => "*",
-		settings: Settings.isolated({
-			// Managed Chromium, whether or not omp's WebKit engine is installed on this machine.
-			"browser.webkit": false,
-			"browser.enabled": true,
-			"browser.headless": true,
-			"browser.cmux": false,
-			"browser.tern": false,
-			"tools.maxTimeout": 0,
-			...settings,
-		}),
-	};
+function browserHost(settings: Record<string, unknown> = {}, extraTargets: readonly string[] = []) {
+	const session: ToolSession = grantBrowserFixtureScope(
+		{
+			cwd: process.cwd(),
+			hasUI: false,
+			getSessionFile: () => null,
+			getSessionSpawns: () => "*",
+			settings: Settings.isolated({
+				// Managed Chromium, whether or not omp's WebKit engine is installed on this machine.
+				"browser.webkit": false,
+				"browser.enabled": true,
+				"browser.headless": true,
+				"browser.cmux": false,
+				"browser.tern": false,
+				"tools.maxTimeout": 0,
+				...settings,
+			}),
+		},
+		extraTargets,
+	);
 	const prelude = createBrowserPrelude(session);
 	const invoke = (parameters: unknown, signal?: AbortSignal) =>
 		prelude.invoke(parameters, { session, toolCallId: `browser-open-options-${crypto.randomUUID()}`, signal });
@@ -90,7 +94,12 @@ describe("browser open options CDP helpers", () => {
 		const vp = { width: 800, height: 600 };
 		const insecure = buildHeadlessLaunchArgs(vp, { insecure: true });
 		expect(insecure).toEqual(
-			expect.arrayContaining(["--hide-scrollbars", "--ignore-certificate-errors", "--allow-file-access-from-files"]),
+			expect.arrayContaining([
+				"--hide-scrollbars",
+				"--enable-features=WebMCP,WebMCPTesting,DevToolsWebMCPSupport",
+				"--ignore-certificate-errors",
+				"--allow-file-access-from-files",
+			]),
 		);
 		const plain = buildHeadlessLaunchArgs(vp);
 		expect(plain).toContain("--allow-file-access-from-files");
@@ -628,7 +637,8 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("browser open options", () => {
 		try {
 			const [page] = await browser.pages();
 			if (!page) throw new Error("Expected the launched browser to expose a page");
-			const { invoke, run, open } = browserHost();
+			// The tab opens and navigates on the two TLS fixture origins.
+			const { invoke, run, open } = browserHost({}, [server.url.origin, recycled.url.origin]);
 			const name = `tls-${crypto.randomUUID()}`;
 			await open({ name, url: server.url.href, app: `http://${new URL(wsEndpoint).host}`, insecure: true });
 			expect(await run(name, "await tab.reload(); return await tab.title();")).toBe("untrusted");

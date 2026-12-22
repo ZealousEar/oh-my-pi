@@ -4,15 +4,17 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { type BrowserCookie, normalizeCookieArguments } from "@oh-my-pi/pi-coding-agent/tools/browser/storage-state";
 import { browserHost, disposeBrowsers, serveHtml } from "../helpers/Ucodingagen6";
+import { grantBrowserFixtureScope, loopbackOrigins } from "./browser-scope";
 import { chromiumAvailable } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
 const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-browser-storage-state-"));
-const { invoke, call } = browserHost(root);
+const { invoke, call, session } = browserHost(root);
 const { server, url: pageUrl } = serveHtml(
 	{ "*": "<!doctype html><title>storage fixture</title>" },
 	{ "Set-Cookie": "server_cookie=from_header; Path=/; HttpOnly; SameSite=Lax" },
 );
+grantBrowserFixtureScope(session, loopbackOrigins(server.port));
 const SECRET = "cookie-secret-must-not-leak";
 const IMPORTED = ["a", "b", "curl_cookie", "json_cookie", "server_cookie"];
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));

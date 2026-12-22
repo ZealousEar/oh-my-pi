@@ -1,6 +1,7 @@
 import type { HostEvalPreludeDefinition } from "../../eval/preludes";
 import type { ToolSession } from "../registry";
 import type { BrowserRelayGuidance } from "./prelude-definition";
+import type { BrowserKind } from "./registry";
 import { isRelayOnly } from "./relay/kind";
 import { selectBrowserKind } from "./select-kind";
 
@@ -26,10 +27,24 @@ export function createBrowserPrelude(session: ToolSession): HostEvalPreludeDefin
 		// the relay takes that open, the prompt says so: the only browser in relay-only
 		// mode, otherwise naming where `app: "auto"` goes instead.
 		get relay(): BrowserRelayGuidance | undefined {
-			if (isRelayOnly()) return { mode: "only" };
-			return selectBrowserKind({ action: "open" }, session).kind === "relay"
-				? { mode: "default", fallback: selectBrowserKind({ action: "open", app: "auto" }, session) }
-				: undefined;
+			return relayGuidanceOf(session);
 		},
 	});
+}
+
+/**
+ * The relay guidance to render: `only` in relay-only mode, where `app: "auto"` goes while an open without `app`
+ * takes the relay, else undefined. A relay the environment disabled makes that open fail
+ * (`RELAY_DISABLED_MESSAGE`), so it has no fallback to name.
+ */
+function relayGuidanceOf(session: ToolSession): BrowserRelayGuidance | undefined {
+	if (isRelayOnly()) return { mode: "only" };
+	let defaultKind: BrowserKind;
+	try {
+		defaultKind = selectBrowserKind({ action: "open" }, session);
+	} catch {
+		return undefined;
+	}
+	if (defaultKind.kind !== "relay") return undefined;
+	return { mode: "default", fallback: selectBrowserKind({ action: "open", app: "auto" }, session) };
 }

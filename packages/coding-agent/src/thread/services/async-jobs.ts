@@ -345,6 +345,11 @@ function serveManager(
 					notify ? batch => ignoreSettle(notify(batch)) : undefined,
 				),
 			),
+		registerNoticeSink: (manager, ownerId, sink, policy) =>
+			subscriptions.track(
+				threadId,
+				manager.registerNoticeSink(ownerId, (jobId, text, job) => sink(jobId, text, toJobWire(job)), policy),
+			),
 		waitForOwnerJobs: (manager, ownerId, options) => manager.waitForOwnerJobs(ownerId, options),
 		cancelAndReapOwnerJobs: (manager, ownerId, deadlineAt) => manager.cancelAndReapOwnerJobs(ownerId, deadlineAt),
 		drainDeliveries: (manager, options) => manager.drainDeliveries(options),

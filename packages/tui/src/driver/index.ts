@@ -336,6 +336,8 @@ export function createTerminalDriver(
 				(isHerdrDesktopTerminal(env) &&
 					(terminal.identity.multiplexer === null || terminal.identity.multiplexer === "orca") &&
 					!(terminal.identity.conpty && !isWsl(env, process.platform)))),
+		// Opting back into replay must not opt Herdr back into the scrollbar feedback loop.
+		herdrResizeReplay: forcedInPlace === false && isHerdrDesktopTerminal(env),
 		resizeAvoidsAlternate: () =>
 			forcedInPlace !== false &&
 			resizeScrollback === "rebuild" &&

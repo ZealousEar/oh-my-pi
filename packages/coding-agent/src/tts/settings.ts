@@ -2,7 +2,10 @@
  * Settings declared by this domain (see `config/registry.ts`). Declaration order is the
  * settings-panel order; `config/all-settings.ts` registers every domain.
  */
+import type { Api, Model } from "@oh-my-pi/pi-ai";
+import { DEFAULT_ELEVENLABS_VOICE_ID } from "@oh-my-pi/pi-ai/speech";
 import { register } from "../config/registry";
+import type { Settings } from "../config/settings";
 import {
 	DEFAULT_TTS_SPEED,
 	DEFAULT_TTS_VOICE,
@@ -108,6 +111,25 @@ export const cfgSpeechVoice = register({
 		options: TTS_LOCAL_VOICE_OPTIONS,
 	},
 });
+
+export const cfgSpeechElevenLabsVoice = register({
+	id: "speech.elevenlabsVoice",
+	type: "string",
+	default: DEFAULT_ELEVENLABS_VOICE_ID,
+	ui: {
+		tab: "providers",
+		group: "Services",
+		label: "ElevenLabs Voice ID",
+		description:
+			"ElevenLabs voice ID used for read-aloud and the tts tool when the speech role selects an elevenlabs model that has no voice of its own",
+	},
+});
+
+/** Voice the fork's per-API setting supplies for a speech model with no voice of its own; `undefined` leaves the transport default. */
+export function speechSettingVoice(model: Model<Api>, settingsInstance: Settings): string | undefined {
+	if (model.voice !== undefined) return undefined;
+	return model.api === "elevenlabs-tts" ? cfgSpeechElevenLabsVoice.get(settingsInstance) : undefined;
+}
 
 export const cfgSpeechSpeed = register({
 	id: "speech.speed",

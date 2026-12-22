@@ -962,6 +962,13 @@ export interface LaunchHeadlessOptions extends HeadlessLaunchFeatures {
 	args?: readonly string[];
 	/** Additional exact Puppeteer default arguments to suppress. */
 	ignoreDefaultArgs?: readonly string[];
+	/**
+	 * Stable, caller-owned profile directory (created 0700 when missing). When
+	 * set, no throwaway `mkdtemp` profile is made and nothing is deleted on
+	 * dispose — the cookie store persists across launches. Omitted: the
+	 * labeled test/SDK throwaway path.
+	 */
+	profileDir?: string;
 }
 
 /** Result of a headless Chromium launch. */
@@ -970,9 +977,10 @@ export interface LaunchHeadlessResult {
 	/** Browser-level WebSocket endpoint for other CDP clients, such as tab workers. */
 	wsEndpoint: string;
 	/**
-	 * OMP-owned temporary Chromium profile directory to remove after the browser
-	 * process tree exits, or `undefined` when the caller supplied its own
-	 * `--user-data-dir` (which OMP must not delete).
+	 * OMP-owned TEMPORARY Chromium profile directory to remove after the
+	 * browser process tree exits, or `undefined` when the profile is durable
+	 * (`profileDir`) or the caller supplied its own `--user-data-dir` (which
+	 * OMP must not delete).
 	 */
 	userDataDir?: string;
 }
@@ -992,8 +1000,10 @@ export function buildHeadlessLaunchArgs(
 		? { width: viewport.width, height: viewport.height + BROWSER_CHROME_HEIGHT }
 		: viewport;
 	const launchArgs = [
-		"--no-sandbox",
-		"--disable-setuid-sandbox",
+		// Linux hosts often cannot provide Chromium's sandbox (root, containers, AppArmor-restricted
+		// user namespaces), so it stays off there. macOS and Windows always provide it, and without
+		// it a renderer exploit on an untrusted page runs with the user's full privileges.
+		...(process.platform === "linux" ? ["--no-sandbox", "--disable-setuid-sandbox"] : []),
 		DISABLE_AUTOMATION_CONTROLLED_ARG,
 		"--allow-file-access-from-files",
 		"--hide-scrollbars",
@@ -1050,10 +1060,15 @@ export async function launchHeadlessBrowser(opts: LaunchHeadlessOptions): Promis
 	// treat the profile as non-temporary, so `ChromeLauncher.cleanUserDataDir`
 	// becomes a no-op and can no longer reject its eager process-exit hook with an
 	// unhandled EBUSY when Chromium still holds the profile lock on Windows
-	// (issue #7058). `removeUserDataDir` cleans it up on our terms instead.
+	// (issue #7058). `removeUserDataDir` cleans a TEMP profile up on our terms;
+	// a durable `profileDir` is never removed.
 	let userDataDir: string | undefined;
 	let profileDir = findUserDataDirInArgs(launchArgs);
-	if (!profileDir) {
+	if (opts.profileDir) {
+		profileDir = opts.profileDir;
+		await fs.promises.mkdir(profileDir, { recursive: true, mode: 0o700 });
+		launchArgs.push(`--user-data-dir=${profileDir}`);
+	} else if (!profileDir) {
 		userDataDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "omp-chrome-profile-"));
 		profileDir = userDataDir;
 		launchArgs.push(`--user-data-dir=${userDataDir}`);

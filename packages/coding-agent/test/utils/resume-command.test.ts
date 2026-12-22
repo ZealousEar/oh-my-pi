@@ -14,4 +14,17 @@ describe("resumeCommand", () => {
 		setProfile(profile);
 		expect(resumeCommand("abc123")).toBe(command);
 	});
+
+	it("spells the hint as the channel launcher that pinned the active profile", () => {
+		// Launchers (`ompd`, `ompdev`, …) refuse `--profile` with exit 64, and `omp` is another channel.
+		setProfile("daily-fork");
+		expect(resumeCommand("abc123", { channel: "ompd", profile: "daily-fork" })).toBe("ompd --resume abc123");
+	});
+
+	it("keeps --profile when the active profile differs from the launcher's pinned one", () => {
+		setProfile("personal");
+		expect(resumeCommand("abc123", { channel: "ompd", profile: "daily-fork" })).toBe(
+			`${APP_NAME} --profile personal --resume abc123`,
+		);
+	});
 });

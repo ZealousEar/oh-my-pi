@@ -11,6 +11,7 @@ export const COMPACTION_LABELS = {
 	soft: { pending: "Soft compaction", running: "Soft compacting", done: "Soft compacted" },
 	spotlight: { pending: "Spotlight", running: "Spotlighting", done: "Spotlit" },
 	shake: { pending: "Shake", running: "Shaking", done: "Shaken" },
+	"semantic-shake": { pending: "Semantic shake", running: "Semantic shaking", done: "Semantically shaken" },
 	smolscan: { pending: "Smolscan", running: "Smolscanning", done: "Smolscanned" },
 } satisfies Record<CompactionMethod, { pending: string; running: string; done: string }>;
 
@@ -69,7 +70,10 @@ export function compactionLabel(
 ): string {
 	const known = isCompactionMethod(method);
 	const name = (known ? COMPACTION_LABELS[method] : GENERIC)[phase];
-	const glyph = symbols?.symbol(`icon.compact.${known ? method : "generic"}`);
+	// Semantic shake shares the shake glyph.
+	const glyph = symbols?.symbol(
+		`icon.compact.${known ? (method === "semantic-shake" ? "shake" : method) : "generic"}`,
+	);
 	const label = glyph ? `${glyph} ${name}` : name;
 	switch (trigger) {
 		case "cold-resume":

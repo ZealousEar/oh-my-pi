@@ -4011,6 +4011,8 @@ pub enum AutoCompactionAction {
 	Spotlight,
 	#[serde(rename = "smolscan")]
 	Smolscan,
+	#[serde(rename = "semantic-shake")]
+	SemanticShake,
 	#[serde(rename = "snapcompact")]
 	Snapcompact,
 }
@@ -4025,6 +4027,7 @@ impl AutoCompactionAction {
 			Self::Shake => "shake",
 			Self::Spotlight => "spotlight",
 			Self::Smolscan => "smolscan",
+			Self::SemanticShake => "semantic-shake",
 			Self::Snapcompact => "snapcompact",
 		}
 	}

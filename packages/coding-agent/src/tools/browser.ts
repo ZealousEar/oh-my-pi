@@ -1,8 +1,9 @@
 import type { AriaSnapshotOptions } from "./browser/aria/aria-snapshot";
 import { dropHeadlessTabs, setWebKitTabsShown } from "./browser/tab-supervisor";
 
+export { classifyBrowserDispatch } from "./browser/automation-classify";
 export { createBrowserPrelude } from "./browser/host-prelude";
-export { resolveBrowserKind } from "./browser/select-kind";
+export { RELAY_DISABLED_MESSAGE, resolveBrowserKind } from "./browser/select-kind";
 export type { AriaSnapshotOptions } from "./browser/aria/aria-snapshot";
 
 /** First-use boundary for the generated Playwright ARIA evaluator bundle. */

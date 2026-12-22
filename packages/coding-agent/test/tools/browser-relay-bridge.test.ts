@@ -2,13 +2,24 @@ import { describe, expect, it, jest, setSystemTime } from "bun:test";
 import { createHash } from "node:crypto";
 import { BROWSER_PAGE_PROTOCOL_TIMEOUT_MS } from "@oh-my-pi/pi-coding-agent/tools/browser/launch";
 import { closeRelayTarget } from "@oh-my-pi/pi-coding-agent/tools/browser/orphan-registry";
-import { RelayBridge, type RelaySocket } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/bridge";
+import { RelayBridge as RelayBridgeImpl, type RelaySocket } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/bridge";
 import type {
 	RelayRpcRequest,
 	RelayToExtMessage,
 	TabSnapshot,
 } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/protocol";
 import type { CDPSession } from "puppeteer-core";
+
+/** The pinning is covered by the compat/server/probe tests; these bridge tests run without a binding file. */
+class RelayBridge extends RelayBridgeImpl {
+	constructor(opts: ConstructorParameters<typeof RelayBridgeImpl>[0] = {}) {
+		super({ bindingPath: null, ...opts });
+	}
+}
+
+function bridgeWith(opts: { group?: { title: string; color: string } } = {}): RelayBridge {
+	return new RelayBridge(opts);
+}
 
 /** Same derivation as the bridge: target ids embed this per-instance code. */
 function instanceCode(instanceId: string): string {
@@ -1873,7 +1884,7 @@ describe("RelayBridge front app on a window omp's input opens", () => {
 
 	it("still forwards omp's input when reading the front app throws, and stops reading it", async () => {
 		let reads = 0;
-		const bridge = new RelayBridge();
+		const bridge = bridgeWith();
 		bridge.keepFrontAppWith(() => {
 			reads++;
 			throw new Error("macOSFrontApp is missing from this native addon");

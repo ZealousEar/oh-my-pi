@@ -32,6 +32,7 @@ import {
 	recordStatusEvent,
 	type StatusEventLog,
 } from "./details/eval";
+import { WallCapTimeoutError } from "../eval/wall-cap";
 import evalDescription from "../prompts/tools/eval.md" with { type: "text" };
 import evalLogOmittedNotice from "../prompts/tools/eval-log-omitted.md" with { type: "text" };
 import { type EvalToolDescriptionOptions, evalTemplateContext, getEvalDocTopics } from "./eval-doc-topics";
@@ -68,7 +69,7 @@ import { cfgEvalAutoProvision, cfgEvalToolsEnabled } from "../eval/settings";
 import { cfgTaskMaxRecursionDepth, perCallModelEnabled } from "../task/settings";
 import { getPerCallModelAdvertisement } from "../task/model-approval";
 import { shapeToolResult } from "../spotlight";
-import { cfgToolsMaxTimeout } from "./settings";
+import { cfgToolsMaxTimeout, cfgToolsWallCapMs } from "./settings";
 
 /** Language tokens the eval tool accepts, in stable display order. */
 type EvalLanguageToken = "py" | "js";
@@ -108,7 +109,7 @@ function evalTimeoutSchema(maxTimeout?: number) {
 	const disabled =
 		maxTimeout !== undefined && maxTimeout > 0
 			? `0 means the ceiling. Configured tools.maxTimeout: ${maxTimeout}s (effective ceiling ${clampTimeout("eval", max, maxTimeout)}s).`
-			: "0 disables it.";
+			: "0 disables it (the session wall-clock cap still applies).";
 	return type("number").describe(
 		`Cell deadline in seconds (default ${defaultTimeout}); nonzero values clamp to ${min}–${max}; ${disabled}`,
 	);
@@ -186,6 +187,48 @@ type ManagedEvalJobCompletion =
 	| { kind: "completed"; result: AgentToolResult<EvalToolDetails | undefined> }
 	| { kind: "failed"; error: unknown };
 
+/**
+ * Non-pausable absolute deadline for one eval call (`tools.wallCapMs`).
+ *
+ * Unlike {@link IdleTimeout}, this keeps counting while the cell is parked on
+ * `agent()`/`judge()` bridge waits and is not lifted by `timeout: 0`. It is
+ * armed before backend discovery and lives until the cell settles, so it
+ * bounds the whole call even after it converts into a background job.
+ */
+class EvalWallCap {
+	readonly #controller = new AbortController();
+	readonly #timer: NodeJS.Timeout;
+	readonly capMs: number;
+
+	constructor(capMs: number) {
+		this.capMs = capMs;
+		this.#timer = setTimeout(
+			() => this.#controller.abort(new WallCapTimeoutError(capMs)),
+			// setTimeout wraps delays beyond int32 to 1ms; a cap that large is
+			// effectively "never", so pin it at the ceiling instead.
+			Math.min(capMs, 2_147_483_647),
+		);
+		this.#timer.unref?.();
+	}
+
+	/** Aborts with a `TimeoutError` reason once the cap elapses. */
+	get signal(): AbortSignal {
+		return this.#controller.signal;
+	}
+
+	get fired(): boolean {
+		return this.#controller.signal.aborted;
+	}
+
+	dispose(): void {
+		clearTimeout(this.#timer);
+	}
+}
+
+function formatEvalWallCapNotice(capMs: number): string {
+	const secs = Math.max(1, Math.round(capMs / 1000));
+	return `Wall-clock cap hit: tools.wallCapMs=${capMs} (${secs}s) elapsed since this eval call started. The cap keeps counting during agent()/judge() waits and is not lifted by timeout: 0; the cell was cancelled and any output above is partial.`;
+}
 async function resolveBackend(
 	session: ToolSession,
 	language: EvalLanguage,
@@ -419,8 +462,21 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
 				details: { language, languages: [language], notice },
 			});
 		}
-		const backend = await resolveBackend(session, language, { signal, timeoutMs: timeoutSec * 1000 });
-		const source = await prepareEvalSource(params, session, signal);
+		// The wall cap is armed here, before backend discovery, so a `timeout: 0`
+		// call (which leaves the probe unbounded) is still finite; it is disposed
+		// once the cell settles, which for a backgrounded cell is inside the job.
+		const wallCapMs = cfgToolsWallCapMs.get(session.settings);
+		const wallCap = Number.isFinite(wallCapMs) && wallCapMs > 0 ? new EvalWallCap(Math.floor(wallCapMs)) : undefined;
+		const setupSignal = wallCap ? (signal ? AbortSignal.any([signal, wallCap.signal]) : wallCap.signal) : signal;
+		let backend: Awaited<ReturnType<typeof resolveBackend>>;
+		let source: PreparedEvalSource;
+		try {
+			backend = await resolveBackend(session, language, { signal: setupSignal, timeoutMs: timeoutSec * 1000 });
+			source = await prepareEvalSource(params, session, setupSignal);
+		} catch (error) {
+			wallCap?.dispose();
+			throw error;
+		}
 		const sessionAbortController = new AbortController();
 		const cell: ResolvedEvalCell = {
 			toolCallId,
@@ -444,7 +500,9 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
 			emitUpdate: EmitUpdate | undefined,
 			journal?: LineJournal,
 		): Promise<AgentToolResult<EvalToolDetails | undefined>> => {
-			const execution = this.#runCell(session, cell, runSignal, emitUpdate, journal);
+			const execution = this.#runCell(session, cell, runSignal, emitUpdate, wallCap, journal).finally(() =>
+				wallCap?.dispose(),
+			);
 			return session.trackEvalExecution?.(execution, sessionAbortController) ?? execution;
 		};
 
@@ -532,6 +590,7 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
 				foreground: true,
 				intent: session.getToolCallIntent?.(toolCallId),
 				toolCallId,
+				timeoutMs: timeoutSec === 0 ? wallCap?.capMs : timeoutSec * 1000,
 			},
 		);
 
@@ -578,6 +637,8 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
 		cell: ResolvedEvalCell,
 		signal: AbortSignal | undefined,
 		emitUpdate: EmitUpdate | undefined,
+		/** Per-call absolute deadline; never paused, unlike the per-cell idle watchdog. */
+		wallCap: EvalWallCap | undefined,
 		journal?: LineJournal,
 	): Promise<AgentToolResult<EvalToolDetails | undefined>> {
 		const { backend, notice, excludeWebP } = cell;
@@ -653,7 +714,7 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
 			// no wall-clock deadline goes downstream so backends never arm a competing timer.
 			const idleTimeoutMs = cell.timeoutMs === 0 ? undefined : cell.timeoutMs;
 			const idle = idleTimeoutMs === undefined ? undefined : new IdleTimeout(idleTimeoutMs);
-			const signals = [signal, idle?.signal, cell.sessionAbort.signal].filter(s => s !== undefined);
+			const signals = [signal, idle?.signal, wallCap?.signal, cell.sessionAbort.signal].filter(s => s !== undefined);
 			pushUpdate();
 
 			const startTime = Date.now();
@@ -761,7 +822,15 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
 			let outputText: string;
 			if (failed) {
 				cellResult.status = "error";
-				outputText = [leading, logText, trailing].filter(Boolean).join("\n\n");
+				// Backends annotate the timeout in their own terms; state which limit fired on top
+				// so the model does not read a wall-cap cancel as the per-cell timeout.
+				outputText = (
+					result.cancelled && wallCap?.fired
+						? [cellOutput, logText, `[${formatEvalWallCapNotice(wallCap.capMs)}]`]
+						: [leading, logText, trailing]
+				)
+					.filter(Boolean)
+					.join("\n\n");
 			} else {
 				if (cell.environmentChange && cell.environment) this.#environmentModes[backend.id] = cell.environment;
 				cellResult.status = "complete";

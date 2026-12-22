@@ -78,6 +78,7 @@ interface MarkdownToken {
 	text?: string;
 	lang?: string;
 	href?: string;
+	raw?: string;
 	codeBlockStyle?: string;
 	tokens?: MarkdownToken[];
 	items?: MarkdownToken[];
@@ -129,12 +130,19 @@ function toolResultText(entry: TranscriptEntryLike): string {
 	return textContent(message.content as never, "\n").trim();
 }
 
-/** Fenced code, quotes and http(s) links of markdown, in document order. */
+/** A list item's leading marker (`- `, `* `, `+ `, `1. `, `1) `). */
+const LIST_MARKER = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/;
+
+/**
+ * Paragraphs, top-level list items, fenced code, quotes and http(s) links of markdown, in document
+ * order (links last). Prose blocks copy their markdown source; a list item drops its marker.
+ */
 function markdownBlocks(text: string, entry: TranscriptEntryLike): CopyBlock[] {
 	const blocks: CopyBlock[] = [];
 	const links: CopyBlock[] = [];
 	const seen = new Set<string>();
-	const walk = (tokens: readonly MarkdownToken[] | undefined, top: boolean): void => {
+	/** `top`: outside quotes and inline markup; `inItem`: inside a list item (its prose is the item). */
+	const walk = (tokens: readonly MarkdownToken[] | undefined, top: boolean, inItem: boolean): void => {
 		for (const token of tokens ?? []) {
 			if (top && token.type === "code" && token.codeBlockStyle !== "indented") {
 				const lang = (token.lang ?? "").trim();
@@ -149,7 +157,19 @@ function markdownBlocks(text: string, entry: TranscriptEntryLike): CopyBlock[] {
 			}
 			if (top && token.type === "blockquote") {
 				blocks.push({ label: "quote", content: (token.text ?? "").replace(/\n+$/, ""), entry, kind: "quote" });
-				walk(token.tokens, false);
+				walk(token.tokens, false, inItem);
+				continue;
+			}
+			if (top && !inItem && token.type === "paragraph") {
+				const content = (token.raw ?? token.text ?? "").trim();
+				if (content) blocks.push({ label: "paragraph", content, entry, kind: "text" });
+				walk(token.tokens, false, inItem);
+				continue;
+			}
+			if (top && !inItem && token.type === "list_item") {
+				const content = (token.raw ?? "").replace(LIST_MARKER, "").trim();
+				if (content) blocks.push({ label: "list item", content, entry, kind: "text" });
+				walk(token.tokens, top, true);
 				continue;
 			}
 			if (token.type === "link" && token.href && /^https?:\/\//i.test(token.href) && !seen.has(token.href)) {
@@ -162,20 +182,20 @@ function markdownBlocks(text: string, entry: TranscriptEntryLike): CopyBlock[] {
 					href: token.href,
 				});
 			}
-			if (token.type === "list") walk(token.items, top);
-			else if (token.type === "list_item") walk(token.tokens, top);
+			if (token.type === "list") walk(token.items, top, inItem);
+			else if (token.type === "list_item") walk(token.tokens, top, inItem);
 			else if (token.type === "directive") {
 				// A rich block's code is the reply's own, as in a list item; its title holds only inline text.
-				walk(token.titleTokens, false);
-				walk(token.tokens, top);
-			} else walk(token.tokens, false);
+				walk(token.titleTokens, false, inItem);
+				walk(token.tokens, top, inItem);
+			} else walk(token.tokens, false, inItem);
 		}
 	};
-	walk(lexMarkdown(text) as unknown as MarkdownToken[], true);
+	walk(lexMarkdown(text) as unknown as MarkdownToken[], true, false);
 	return [...blocks, ...links];
 }
 
-/** Inner blocks of a turn: markdown code/quotes/links, commands and tool output. */
+/** Inner blocks of a turn: markdown prose/code/quotes/links, commands and tool output. */
 export function collectBlocks(target: Target): CopyBlock[] {
 	const blocks: CopyBlock[] = [];
 	for (const entry of target.entries) {
@@ -310,7 +330,7 @@ function timelineItem(target: Target): TspPickerItem {
 }
 
 function blockCaption(block: CopyBlock): string {
-	if (block.href || block.kind === "quote") return block.label;
+	if (block.href || block.kind === "quote" || block.kind === "text") return block.label;
 	const lines = block.content.split("\n").length;
 	const kind = block.kind === "code" ? (block.language ?? "code") : block.label;
 	return `${kind} · ${lines} line${lines === 1 ? "" : "s"}`;
@@ -333,7 +353,7 @@ function blockPickerItem(target: Target, block: CopyBlock, index: number): TspPi
 
 function blockBody(block: CopyBlock): JSXNode {
 	if (block.href) return <text spans={[{ t: block.href, s: "link" }]} wrap="char" href={block.href} />;
-	if (block.kind === "quote") return <md text={block.content} />;
+	if (block.kind === "quote" || block.kind === "text") return <md text={block.content} />;
 	const lines = block.content.split("\n");
 	if (lines.length <= PREVIEW_BLOCK_LINES) return <code text={block.content} lang={block.language} wrap={true} />;
 	return (
@@ -347,6 +367,7 @@ function blockBody(block: CopyBlock): JSXNode {
 /** A block as the terminal shows it while descended: a link on one row, else its first lines. */
 function terminalBlockBody(block: CopyBlock): JSXNode {
 	if (block.href) return <text text={block.href} truncate="end" />;
+	if (block.kind === "text") return <md text={block.content} />;
 	const lines = block.content.split("\n");
 	return (
 		<>

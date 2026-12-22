@@ -38,6 +38,11 @@ export function jsonBodyError(label: string, text: string, headers: Headers): Sp
 	);
 }
 
+/** Builds the credential header; speech wires default to `Authorization: Bearer <key>`. */
+export type SpeechAuthHeaders = (key: string) => Record<string, string>;
+
+const bearerAuth: SpeechAuthHeaders = key => ({ Authorization: `Bearer ${key}` });
+
 export async function postSpeechRequest(
 	model: Model<Api>,
 	path: string,
@@ -46,6 +51,7 @@ export async function postSpeechRequest(
 	options: SpeechOptions,
 	/** Audio and reported usage from a 2xx body, for a wire that answers JSON instead of raw audio. */
 	decodeJsonBody?: (text: string, headers: Headers) => { audio: Uint8Array; usage: Usage },
+	authHeaders: SpeechAuthHeaders = bearerAuth,
 ): Promise<SpeechResult> {
 	const timeoutSignal = AbortSignal.timeout(SPEECH_TIMEOUT_MS);
 	const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
@@ -59,7 +65,7 @@ export async function postSpeechRequest(
 				method: "POST",
 				headers: {
 					...configuredHeaders,
-					Authorization: `Bearer ${key}`,
+					...authHeaders(key),
 					"Content-Type": "application/json",
 					"User-Agent": USER_AGENT,
 				},

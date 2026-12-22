@@ -4121,13 +4121,14 @@ func (v *AutoCompactionReason) UnmarshalJSON(data []byte) error {
 type AutoCompactionAction string
 
 const (
-	AutoCompactionActionContextFull AutoCompactionAction = "context-full"
-	AutoCompactionActionRemote      AutoCompactionAction = "remote"
-	AutoCompactionActionHandoff     AutoCompactionAction = "handoff"
-	AutoCompactionActionShake       AutoCompactionAction = "shake"
-	AutoCompactionActionSpotlight   AutoCompactionAction = "spotlight"
-	AutoCompactionActionSmolscan    AutoCompactionAction = "smolscan"
-	AutoCompactionActionSnapcompact AutoCompactionAction = "snapcompact"
+	AutoCompactionActionContextFull   AutoCompactionAction = "context-full"
+	AutoCompactionActionRemote        AutoCompactionAction = "remote"
+	AutoCompactionActionHandoff       AutoCompactionAction = "handoff"
+	AutoCompactionActionShake         AutoCompactionAction = "shake"
+	AutoCompactionActionSpotlight     AutoCompactionAction = "spotlight"
+	AutoCompactionActionSmolscan      AutoCompactionAction = "smolscan"
+	AutoCompactionActionSemanticShake AutoCompactionAction = "semantic-shake"
+	AutoCompactionActionSnapcompact   AutoCompactionAction = "snapcompact"
 )
 
 func (v *AutoCompactionAction) UnmarshalJSON(data []byte) error {
@@ -4136,7 +4137,7 @@ func (v *AutoCompactionAction) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	switch value := AutoCompactionAction(s); value {
-	case AutoCompactionActionContextFull, AutoCompactionActionRemote, AutoCompactionActionHandoff, AutoCompactionActionShake, AutoCompactionActionSpotlight, AutoCompactionActionSmolscan, AutoCompactionActionSnapcompact:
+	case AutoCompactionActionContextFull, AutoCompactionActionRemote, AutoCompactionActionHandoff, AutoCompactionActionShake, AutoCompactionActionSpotlight, AutoCompactionActionSmolscan, AutoCompactionActionSemanticShake, AutoCompactionActionSnapcompact:
 		*v = value
 		return nil
 	}

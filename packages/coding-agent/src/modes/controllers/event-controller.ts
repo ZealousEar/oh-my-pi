@@ -3577,7 +3577,7 @@ export class EventController {
 			compactionLabel(method, phase, currentTheme().symbols, facts?.trigger);
 		if (event.aborted) {
 			this.ctx.showStatus(`${label("pending")} cancelled`);
-		} else if (event.action === "shake" || event.action === "spotlight") {
+		} else if (event.action === "shake" || event.action === "semantic-shake" || event.action === "spotlight") {
 			// Model-only edits leave the existing chat and pending reply in place.
 			if (event.errorMessage) {
 				if (!event.skipped) this.ctx.statusLine.refresh();

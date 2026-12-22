@@ -157,6 +157,7 @@ function createTaskSchema(options: {
 	structured: boolean;
 	steps: boolean;
 	perCallModel: boolean;
+	visibleEnabled: boolean;
 }): BaseType {
 	const agent = taskAgentSchemaRule(options.defaultAgent);
 	const taskFields = options.steps ? { steps: "string[]" } : { task: "string" };
@@ -170,66 +171,12 @@ function createTaskSchema(options: {
 	// undeclared `model` still reaches preflight (root keys survive lenient
 	// validation; batch items keep it via keepItemModelKey) and is refused there.
 	const gatedFields = options.perCallModel ? { "model?": "string" } : {};
-	if (options.batchEnabled) {
-		if (options.isolationEnabled) {
-			const item = type.raw({
-				"name?": "string",
-				agent,
-				...taskFields,
-				solutionSpace: "string",
-				...effortField,
-				...schemaFields,
-				...toolsField,
-				...gatedFields,
-				"isolated?": "boolean",
-				"wake?": '"each" | "all"',
-				"+": "delete",
-			});
-			return guardBatchAgent(
-				type.raw({
-					context: "string",
-					"wake?": '"each" | "all"',
-					tasks: keepItemModelKey(item).array(),
-					"+": "delete",
-				}),
-			);
-		}
-		const item = type.raw({
-			"name?": "string",
-			agent,
-			...taskFields,
-			solutionSpace: "string",
-			...effortField,
-			...schemaFields,
-			...toolsField,
-			...gatedFields,
-			"wake?": '"each" | "all"',
-			"+": "delete",
-		});
-		return guardBatchAgent(
-			type.raw({
-				context: "string",
-				"wake?": '"each" | "all"',
-				tasks: keepItemModelKey(item).array(),
-				"+": "delete",
-			}),
-		);
-	}
-	if (options.isolationEnabled) {
-		return type.raw({
-			"name?": "string",
-			agent,
-			...taskFields,
-			solutionSpace: "string",
-			...effortField,
-			...schemaFields,
-			...toolsField,
-			...gatedFields,
-			"isolated?": "boolean",
-			"+": "delete",
-		});
-	}
-	return type.raw({
+	// Only advertised when a pane backend is actually reachable
+	// (`task.paneBackend`), so the model never requests a visible pane on a
+	// session where every such spawn would fail preflight.
+	const visibleField = options.visibleEnabled ? { "visible?": "boolean" } : {};
+	const isolatedField = options.isolationEnabled ? { "isolated?": "boolean" } : {};
+	const itemFields = {
 		"name?": "string",
 		agent,
 		...taskFields,
@@ -238,8 +185,19 @@ function createTaskSchema(options: {
 		...schemaFields,
 		...toolsField,
 		...gatedFields,
-		"+": "delete",
-	});
+		...visibleField,
+		...isolatedField,
+	};
+	if (!options.batchEnabled) return type.raw({ ...itemFields, "+": "delete" });
+	const item = type.raw({ ...itemFields, "wake?": '"each" | "all"', "+": "delete" });
+	return guardBatchAgent(
+		type.raw({
+			context: "string",
+			"wake?": '"each" | "all"',
+			tasks: keepItemModelKey(item).array(),
+			"+": "delete",
+		}),
+	);
 }
 
 /** Build the task wire schema for the current settings and spawn policy. */
@@ -253,6 +211,8 @@ export function getTaskSchema(options: {
 	structured?: boolean;
 	/** Advertise `steps` instead of `task` (`task.steps`); default off. */
 	steps?: boolean;
+	/** Advertise the per-spawn `visible` field (a non-native `task.paneBackend`). */
+	visibleEnabled?: boolean;
 	defaultAgent?: string;
 	/** Advertise the per-call `model` field (`task.perCallModel` allows task calls); default off. */
 	perCallModel?: boolean;
@@ -263,11 +223,20 @@ export function getTaskSchema(options: {
 	const structured = options.structured ?? true;
 	const steps = options.steps ?? false;
 	const perCallModel = options.perCallModel ?? false;
-	if (defaultAgent === "task" && !effortEnabled && evalToolsEnabled && structured && !steps && !perCallModel) {
+	const visibleEnabled = options.visibleEnabled ?? false;
+	if (
+		defaultAgent === "task" &&
+		!effortEnabled &&
+		evalToolsEnabled &&
+		structured &&
+		!steps &&
+		!perCallModel &&
+		!visibleEnabled
+	) {
 		if (options.batchEnabled) return options.isolationEnabled ? taskSchemaBatch : taskSchemaBatchNoIsolation;
 		return options.isolationEnabled ? taskSchema : taskSchemaNoIsolation;
 	}
-	const key = `${options.isolationEnabled ? "iso" : "flat"}:${options.batchEnabled ? "batch" : "single"}:${effortEnabled ? "effort" : "default"}:${evalToolsEnabled ? "tools" : "notools"}:${structured ? "structured" : "prose"}:${steps ? "steps" : "task"}:${perCallModel ? "model" : "nomodel"}:${defaultAgent}`;
+	const key = `${options.isolationEnabled ? "iso" : "flat"}:${options.batchEnabled ? "batch" : "single"}:${effortEnabled ? "effort" : "default"}:${evalToolsEnabled ? "tools" : "notools"}:${structured ? "structured" : "prose"}:${steps ? "steps" : "task"}:${perCallModel ? "model" : "nomodel"}:${visibleEnabled ? "visible" : "hidden"}:${defaultAgent}`;
 	const cached = taskSchemaCache.get(key);
 	if (cached) return cached;
 	const schema = createTaskSchema({
@@ -276,6 +245,7 @@ export function getTaskSchema(options: {
 		effortEnabled,
 		evalToolsEnabled,
 		structured,
+		visibleEnabled,
 		defaultAgent,
 		perCallModel,
 	});
@@ -290,6 +260,28 @@ export function getTaskSchema(options: {
  */
 export function canSpawnAtDepth(maxRecursionDepth: number, taskDepth: number): boolean {
 	return maxRecursionDepth < 0 || taskDepth < maxRecursionDepth;
+}
+
+/**
+ * External Agent Client Protocol agent that runs an agent definition instead
+ * of an in-process omp session. The process is spawned unmodified and spoken
+ * to over stdio; it keeps its own model, system prompt, tools and login.
+ */
+export interface AcpAgentBackend {
+	command: string;
+	args: string[];
+	/** ACP session config options applied by id after session creation (e.g. `model`, `thought_level`, `mode`). */
+	config?: Record<string, string | boolean>;
+	/** Extra environment variables for the agent process. */
+	env?: Record<string, string>;
+	/** Extra instructions per model value, appended to the agent's prompt when that model runs. */
+	prompts?: Record<string, string>;
+	/** Model/effort combinations disallowed by the agent owner. */
+	blockedEfforts?: { model: string; effort: string }[];
+	/** Model for this spawn, set through the agent's `model`-category option; wins over `config`. */
+	model?: string;
+	/** Thinking level for this spawn, set through the agent's `thought_level`-category option; wins over `config`. */
+	effort?: string;
 }
 
 /** Agent definition (bundled or discovered) */
@@ -315,7 +307,8 @@ export interface AgentDefinition {
 	autoloadSkills?: string[];
 	/**
 	 * Allowlist of parent skills this agent's subagents receive: exact names or `Bun.Glob` patterns, matched like
-	 * `skills.includeSkills`. Absent = every parent skill; empty = none. `autoloadSkills` load regardless, unlisted.
+	 * `skills.includeSkills`. Absent (or `skills: all`) = every parent skill; empty (or `skills: none`) = none.
+	 * `autoloadSkills` load regardless, unlisted.
 	 */
 	skills?: string[];
 	/** When `false`, the agent's `read` tool returns verbatim file content instead of structural summaries. */
@@ -326,6 +319,8 @@ export interface AgentDefinition {
 	prewalk?: boolean | string;
 	/** Advisor for spawned sessions of this agent: `true` = advise with the default advisor-role model, string = advise with that model pattern (optional `:level` suffix). Absent/`false` = no advisor. */
 	advisor?: boolean | string;
+	/** Present = spawns run as this external ACP agent; `tools` then names the omp tools bridged to it over MCP. */
+	acp?: AcpAgentBackend;
 	source: AgentSource;
 	filePath?: string;
 }

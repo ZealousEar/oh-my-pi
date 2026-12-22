@@ -2,6 +2,11 @@
  * Regression tests for issue #10022: the project-shared broker-owned Chromium retained page targets of
  * omp processes that ended abnormally. `orphan-registry` records ownership durably and reaps targets
  * whose owning process is gone.
+ *
+ * Fork adaptation: the registry is scoped by the browser's machine-global runtime dir (`runtimeDir`)
+ * instead of `projectDir`, own records carry v2 lifecycle metadata, and scan results expose
+ * `targets: [{ targetId, record? }]`. Legacy id-only ownership files still parse and reap exactly as
+ * before; the retained file is rewritten stamped with the current file version.
  */
 import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
@@ -16,15 +21,15 @@ import {
 	recordSharedTarget,
 	resetOrphanRegistryForTest,
 	retryUnclosedSharedTargets,
+	type SharedTargetRecord,
 	type SharedTargetScope,
 } from "@oh-my-pi/pi-coding-agent/tools/browser/orphan-registry";
-import { getDaemonRuntimeDir } from "@oh-my-pi/pi-utils";
 import type { Browser } from "puppeteer-core";
 
 /** Unique per-test scope so registry dirs never collide across the suite. */
 function makeScope(): SharedTargetScope {
 	const scope = {
-		projectDir: path.join("/tmp", `omp-orphan-test-${crypto.randomUUID()}`),
+		runtimeDir: path.join("/tmp", `omp-orphan-test-${crypto.randomUUID()}`),
 		daemonName: "omp.browser.headless",
 	};
 	scopes.push(scope);
@@ -32,7 +37,20 @@ function makeScope(): SharedTargetScope {
 }
 
 function ownerFile(scope: SharedTargetScope, pid = process.pid): string {
-	return path.join(getDaemonRuntimeDir(scope.projectDir), `${scope.daemonName}.targets`, `${pid}.json`);
+	return path.join(scope.runtimeDir, `${scope.daemonName}.targets`, `${pid}.json`);
+}
+
+/** A v2 record for a target this process created; only `targetId` matters to the ownership contract. */
+function ownRecord(targetId: string): SharedTargetRecord {
+	return {
+		targetId,
+		name: targetId,
+		channel: "test",
+		persist: false,
+		createdAt: 0,
+		lastMeaningfulActivityAt: 0,
+		generation: "gen-test",
+	};
 }
 
 async function writeOwnershipFile(
@@ -43,7 +61,9 @@ async function writeOwnershipFile(
 }
 
 const readTargets = async (scope: SharedTargetScope) =>
-	((await Bun.file(ownerFile(scope)).json()) as { targets: string[] }).targets.sort();
+	((await Bun.file(ownerFile(scope)).json()) as { targets: SharedTargetRecord[] }).targets
+		.map(target => target.targetId)
+		.sort();
 
 /** A pid that has been spawned and reaped, so `kill(pid, 0)` reports ESRCH. */
 async function deadPid(): Promise<number> {
@@ -175,7 +195,7 @@ const scopes: SharedTargetScope[] = [];
 afterEach(async () => {
 	resetOrphanRegistryForTest();
 	for (const scope of scopes.splice(0)) {
-		await fs.rm(getDaemonRuntimeDir(scope.projectDir), { recursive: true, force: true }).catch(() => undefined);
+		await fs.rm(scope.runtimeDir, { recursive: true, force: true }).catch(() => undefined);
 	}
 });
 
@@ -191,14 +211,19 @@ describe("orphan-registry — ownership scan", () => {
 
 		expect((await scan(105_000)).owners).toEqual([]);
 		expect((await scan(130_000)).owners).toEqual([
-			{ file: ownerFile(scope, dead), pid: dead, updatedAt: 100_000, targetIds: ["dead-a", "dead-b"] },
+			{
+				file: ownerFile(scope, dead),
+				pid: dead,
+				updatedAt: 100_000,
+				targets: [{ targetId: "dead-a" }, { targetId: "dead-b" }],
+			},
 		]);
 	});
 
 	it("never reaps this process's own targets, and forgets them one by one", async () => {
 		const scope = makeScope();
-		await recordSharedTarget(scope, "mine-1");
-		await recordSharedTarget(scope, "mine-2");
+		await recordSharedTarget(scope, ownRecord("mine-1"));
+		await recordSharedTarget(scope, ownRecord("mine-2"));
 		expect(await readTargets(scope)).toEqual(["mine-1", "mine-2"]);
 		// A scan, even with everything else forced dead, skips our own file.
 		expect((await collectOrphanTargets(scope, { now: () => 10_000_000, isAlive: () => false })).owners).toEqual([]);
@@ -304,8 +329,8 @@ describe("orphan-registry — closeCdpTarget", () => {
 describe("orphan-registry — retryUnclosedSharedTargets", () => {
 	it("also closes ids marked while the shared run is busy, for searches that joined it", async () => {
 		const scope = makeScope();
-		await recordSharedTarget(scope, "a");
-		await recordSharedTarget(scope, "b");
+		await recordSharedTarget(scope, ownRecord("a"));
+		await recordSharedTarget(scope, ownRecord("b"));
 		markSharedTargetUnclosed(scope, "a");
 		let joined: Promise<number> | undefined;
 		const chromium = makeChromium({
@@ -352,7 +377,14 @@ describe("orphan-registry — reap", () => {
 
 		expect(await reapOrphanSharedTargets(failing.browser, scope)).toBe(1);
 		expect([...failing.targets]).toEqual(["retry-later"]);
-		expect(await Bun.file(ownerFile(scope, dead)).json()).toEqual({ pid: dead, updatedAt, targets: ["retry-later"] });
+		// The retained file keeps the legacy id and the dead owner's pid/heartbeat untouched; the rewrite only
+		// stamps the current file version.
+		expect(await Bun.file(ownerFile(scope, dead)).json()).toEqual({
+			version: 2,
+			pid: dead,
+			updatedAt,
+			targets: ["retry-later"],
+		});
 
 		const retry = makeChromium({ targets: ["retry-later"] });
 		expect(await reapOrphanSharedTargets(retry.browser, scope)).toBe(1);

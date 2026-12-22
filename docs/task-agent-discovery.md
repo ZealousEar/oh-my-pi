@@ -19,6 +19,8 @@ It covers runtime behavior as implemented today, including precedence, invalid-d
 - [`src/discovery/omp-extension-roots.ts`](../packages/coding-agent/src/discovery/omp-extension-roots.ts)
 - [`src/config.ts`](../packages/coding-agent/src/config.ts)
 - [`src/task/executor.ts`](../packages/coding-agent/src/task/executor.ts)
+- [`src/task/acp/backend.ts`](../packages/coding-agent/src/task/acp/backend.ts)
+- [`src/task/acp/tool-bridge.ts`](../packages/coding-agent/src/task/acp/tool-bridge.ts)
 
 ---
 
@@ -27,7 +29,7 @@ It covers runtime behavior as implemented today, including precedence, invalid-d
 Task agents normalize into `AgentDefinition` (`src/task/types.ts`):
 
 - required `name`, `description`, and `systemPrompt`
-- optional `tools`, `spawns`, `mcp`, prioritized `model` list, `thinkingLevel`, `output`, `blocking`, `structured`, `autoloadSkills`, `skills`, `readSummarize`, `memory`, `prewalk`, `advisor`
+- optional `tools`, `spawns`, `mcp`, prioritized `model` list, `thinkingLevel`, `output`, `blocking`, `structured`, `autoloadSkills`, `skills`, `readSummarize`, `memory`, `prewalk`, `advisor`, `acp`
 - `source`: `"bundled" | "user" | "project"` (extension agents are tagged with their extension root's project/user level)
 - optional `filePath`
 
@@ -51,6 +53,134 @@ Parsing comes from frontmatter via `parseAgentFields()` (`src/discovery/helpers.
 - `prewalk: true` starts the subagent on its resolved model and hands off to the default prewalk target (the `smol` role) at its first edit/write, exactly like the session-level `--prewalk`; a string value (e.g. `prewalk: "@smol"` or `prewalk: "openai/gpt-5-mini"`) picks a custom target. The `task.agentPrewalk` settings record (agent name → `"on"` / `"off"` / pattern, configured per agent from the `/agents` hub via its prewalk strip) overrides the frontmatter. Resolution happens in `runSubprocess` (`src/task/executor.ts`). An unavailable target is skipped instead of failing the spawn. A resolved target is skipped only when both its model identity and its effective thinking mode/level match the starting selection after model clamping; a same-model effort downgrade is a real hand-off and still arms and switches at the first edit/write.
 - `task.agentPrewalkAuto` is a settings-only record (agent name → `"on"` / `"off"` / pattern; no frontmatter field) that judges per assignment instead of arming unconditionally. For an agent whose frontmatter, `task.prewalk` and `task.agentPrewalk` resolve to nothing, an entry of `"on"` or a pattern sends the assignment text once to the same native judge used by auto-prewalk, at spawn; `"on"` hands off to `prewalk.autoTarget` and any other value is the target model pattern or role. An unconditional prewalk wins and is never judged. See [Subagent prewalk](./prewalk.md#subagent-prewalk).
 - `advisor: true` pairs spawned sessions of the agent with an advisor running the model resolved for the `advisor` role; a string value (e.g. `advisor: "deepseek/deepseek-v4-flash"` or `advisor: "@smol:high"`) sets an explicit advisor model pattern (optional `:level` suffix), applied as the spawned session's `modelRoles.advisor`. The `task.agentAdvisor` settings record (agent name → `"on"` / `"off"` / pattern, configured per agent from the `/agents` hub via its advisor strip) overrides the frontmatter. Resolution happens in `runSubprocess` (`src/task/executor.ts`); subagents default to no advisor, and the effective opt-in is persisted in `session_init` so cold revival restores it.
+- `acp` (`AcpAgentBackend`, parsed by `parseAcpBackend()`) runs the agent as an external Agent Client Protocol agent instead of an omp session; see [External ACP agents](#external-acp-agents). It is an object with `command` (required, non-empty string), `args` (string array), `config` (map of ACP session config option id → string or boolean), `env` (map of strings) and `prompts` (list of `{ model, prompt }` entries; see [Model mentions](#model-mentions)). Any malformed `acp` value makes the whole definition invalid, so a prompt written for another harness never loads as a native agent.
+
+## External ACP agents
+
+An agent definition with an `acp` block is not run as an omp session. `runAcpBackendIfRequested()` (`src/task/structured-subagent.ts`) hands the spawn to `runAcpSubagent()` (`src/task/acp/backend.ts`), which starts the external agent's own unmodified binary over stdio and acts as its ACP client:
+
+1. `initialize`
+2. `session/new`
+3. apply each `config` entry as a session config option
+4. a `session/prompt` turn whose text is the markdown body (system prompt), the task call's shared `context`, and the assignment
+
+The result is the agent's last message, the text after its final tool call; interim narration is dropped.
+
+### Follow-up turns
+
+After the first turn the process and its ACP session stay up, and the agent is listed like an idle subagent. A message to it, such as `write agent://<id>`, is sent as the next `session/prompt` on the same session. That turn runs as a `task` job of the parent named `<id>-N`, and its answer is delivered as that job's result; a peer that sent the message gets the answer as a reply too.
+
+- A message sent while a turn runs is held and sent as the next turn when that one ends. Broadcasts are refused.
+- `task.agentIdleTtlMs` and `task.maxIdleAgents` apply as for native subagents. At the limit the process is shut down. An agent that advertises `session/resume` or `loadSession` is restarted on the next message and continues the same session; any other agent, and one whose process died, refuses later messages with the reason.
+- Killing the agent (`proc://<id>/kill`), the end of its parent session, or omp exiting shuts the process down.
+- A spawn made with `keepAlive: false` shuts the process down after its turn, as before.
+
+Example, verified with Google's Antigravity CLI 1.5.31 (ACP server 1.6.0), at `~/.omp/agent/agents/agy.md`:
+
+```yaml
+---
+name: agy
+description: Google Antigravity agent (Gemini 4) running in its own harness
+acp:
+  command: agy
+  args: [acp]
+  config:
+    model: gemini-4-carbon
+    thought_level: high
+tools: [read, grep, glob]
+---
+```
+
+Antigravity advertises the config ids `model` (`gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-pro-orchestrator-neon`, `gemini-pro-orchestrator`), `thought_level` (`low`, `medium`, `high`, `xhigh`) and `mode` (`default`, `accept-edits`, `auto`, `plan`). Sign in once by running `agy` interactively.
+
+| Group | Items |
+| --- | --- |
+| Brought by the external agent | its model, system prompt, built-in tools, login and permission settings; token cost is accounted by the agent, not omp |
+| Lent by omp | the tools named in `tools`, over a loopback MCP server named `omp`; the definition's body as prompt text |
+| Rejected before launch | visible pane, an output schema, plan mode, a restricted tool session, kernel-defined custom tools, `advisor`, `prewalk`, a `command` not found on `PATH` |
+| Dropped | omp model roles and effort (a `^` tag's model and level still apply; see [Model mentions](#model-mentions)), skills, rules, context files, IRC, nested spawns |
+
+Preflight rejections name every offending item in one error; no process starts.
+
+Permission requests from the agent are answered with allow-once, falling back to allow-always, matching a native subagent that runs tools without a dialog.
+
+The task tool lists these agents as external, with the lent tools named separately. They are never marked read-only: omp does not know what the agent's own tools can do, so say it in the `description`.
+
+### Isolated runs
+
+`isolated: true` (needs `task.isolation.enabled`) runs the external agent through the same `runIsolatedSubprocess()` lifecycle as a native one: its process and ACP session start in the isolated checkout, and its changes are captured and merged by `task.isolation.merge` and `task.isolation.apply`. Differences from a non-isolated ACP run:
+
+- One turn only. The process is shut down before the changes are captured, so it cannot be messaged afterwards.
+- No omp tools are lent, because they run against the parent's checkout.
+- Additional workspace directories are not passed on.
+
+The checkout is not a sandbox. An external agent that is allowed to write outside its working directory still can.
+
+### Transcript
+
+When the parent session is saved, omp writes the agent's prompts, messages, tool calls and tool results to `<id>.jsonl` in the parent session's folder as they arrive (`src/task/acp/transcript.ts`), where a native subagent's transcript is. `history://<id>`, the Agent Hub and tools that watch that folder read it. Tool results are cut to 32 KB. A turn that fails, and the agent's shutdown, append a `session_exit` record. The transcript cannot revive the agent. Each turn also publishes `task:subagent:lifecycle` and `task:subagent:progress` frames.
+
+### Tool lending
+
+`startAcpToolBridge()` (`src/task/acp/tool-bridge.ts`) serves the lent tools as an HTTP MCP server named `omp` (`ACP_TOOL_BRIDGE_NAME`) on `127.0.0.1`, a random port, behind a bearer token; it lives only for the run.
+
+- `tools` names the lent omp tools. Omitted `tools` lends every tool the parent session authorizes for eval-bridged calls; `tools: []` lends none.
+- Calls take the same path as the eval tool bridge (argument validation, the session permission pipeline) and run in the parent session.
+- Never lent: `ask`, `eval`, `goal`, `task`, `todo`, `wait`, `yield` (`PARENT_BOUND_TOOLS`, because they act on the parent session), plus `checkpoint`/`rewind`.
+- The agent must advertise `mcpCapabilities.http`. Otherwise nothing is lent and the result says so.
+
+Every result's stderr lists the agent name/version and command, the final session options, the lent tools, and the withheld tools with reasons.
+
+### Model mentions
+
+Every agent definition with an `acp` block adds one row per model that agent advertises to the `^` model-mention menu in the prompt editor, written `<agent-name>/<model>`, such as `^agy/gemini-4-carbon`. Typing `^gemi` lists them beside the session's own models.
+
+- These rows exist only in the `^` menu. They never appear in the main model picker and cannot be the session model: the external agent runs its own loop.
+- Picking one creates a session subagent (`m1`, `m2`, …) as any [`^` mention](#user-tagged-model-agents) does, but its spawns run in the external agent with that model. It keeps the agent file's prompt body, its `tools` list (the omp tools lent over MCP) and its `acp.config` (such as `mode`).
+- An effort suffix sets the level: `^agy/gemini-4-carbon:high`. Only levels the agent advertises for that model are offered and accepted, and they differ per model. With agy 1.5.31, Gemini 4 Carbon offers `low`, `medium` and `high`; Neon and Hydrogen also offer `xhigh`; the orchestrator models offer none. The level is set through the agent's session option in the `thought_level` category. Without a suffix, the level from `acp.config` applies, or else the agent's default. Speed suffixes (`:fast`) are not available for these rows.
+- The tag's model and effort win over the model and thinking-level entries of `acp.config`. The model is applied first, because other options can depend on it. A value the agent does not offer fails the spawn with the list of accepted values.
+
+`acp.prompts` appends a per-model prompt. Each entry is `{ model, prompt }`; the entry whose `model` equals the model the spawn runs on is appended to the agent file's body. It is a list rather than a map because frontmatter keys are normalized (kebab-case to camelCase), which would mangle model ids.
+
+```yaml
+acp:
+  command: agy
+  args: [acp]
+  config:
+    model: gemini-4-carbon
+    thought_level: high
+  prompts:
+    - model: gemini-4-carbon
+      prompt: Prefer small, verified diffs.
+    - model: gemini-4-hydrogen
+      prompt: Answer briefly.
+```
+
+`acp.blockedEfforts` blocks model/effort combinations the agent offers but should not run. Each entry is a `{ model, effort }` pair of strings:
+
+```yaml
+acp:
+  command: agy
+  args: [acp]
+  blockedEfforts:
+    - { model: gemini-4-carbon, effort: low }
+```
+
+- A blocked pair is left out of the `^` effort suggestions: `^agy/gemini-4-carbon:low` is not offered.
+- A blocked pair that is typed as a tag by hand or comes back with a restored session still binds to the agent, and its spawn fails with `Agent policy blocks <model>:<effort>` before `session/prompt`; no prompt is sent.
+- Defaults are checked too: after `session/new` and the `config` options, the session's current model and `thought_level` values are matched against the list, so neither an `acp.config` entry nor the agent's own default can run a blocked pair.
+
+The model list is available only inside an ACP session. The first time the `^` menu opens, omp starts the agent once in the background (about 1.5 s for agy), reads its models and levels, and caches them in `acp-models.json` in the omp agent cache directory. The cache key is the agent binary's path, size and modification time plus `args` and `env`. The rows appear when the probe finishes. Later sessions read the cache and start nothing until the binary changes.
+
+Each probe leaves one empty saved conversation in the external agent's own history (observed with agy).
+
+### Failure and cancellation
+
+- A `config` id or value the agent does not advertise fails the run; the error lists the available ids or values.
+- Cancelling a turn sends ACP `session/cancel`. A turn the agent ends within 3 s (`SHUTDOWN_GRACE_MS`) leaves it idle and messageable; a kill, or a turn that ignores the cancel, closes stdin and kills the process after a further 3 s grace.
+- `task.maxRuntimeMs` applies to each turn, as for native subagents.
+
+Google's Antigravity terms, section 6 (<https://antigravity.google/terms/>), permit running the unmodified harness over ACP, as a subagent of another harness, and with MCP servers, and forbid using its OAuth tokens in third-party software or using the harness as a raw model proxy; this backend uses only the permitted path.
 
 ## Role-backed custom agents
 

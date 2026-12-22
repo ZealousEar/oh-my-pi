@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -8,6 +8,7 @@ import type { ScreenSwitch, TerminalIdentity, TerminalInput, TerminalPort } from
 import { ALT_LEAVE, AUTOWRAP_ON, CURSOR_SHOW, STREAM_RESET } from "@oh-my-pi/pi-tui/driver/output/ansi";
 import { streamSink, type StreamSink } from "@oh-my-pi/pi-tui/driver/output/sink";
 import { jamoWidth, setJamoWidth } from "@oh-my-pi/pi-tui/text/width";
+import { logger } from "@oh-my-pi/pi-utils";
 import { KittyTerminal } from "kitty-vt-wasm";
 
 import { terminalCapabilities } from "../helpers/Utui1";
@@ -189,6 +190,130 @@ describe("createTerminalDriver", () => {
 		driver.resetDisplay();
 		expect(replays).toBe(1);
 		await driver.stop();
+	});
+});
+
+describe("Herdr desktop resize replay", () => {
+	beforeEach(() => {
+		vi.useFakeTimers();
+	});
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.restoreAllMocks();
+	});
+
+	async function settle(ms = 300) {
+		vi.advanceTimersByTime(ms);
+		// Resolve the fake cursor query and let the writer recover the main-screen anchor.
+		await Promise.resolve();
+		await Promise.resolve();
+	}
+
+	async function session(env: Record<string, string>) {
+		const term = KittyTerminal.createSync({ columns: 120, rows: 6, scrollback: 100 });
+		const { driver, input, output } = await setup(
+			{},
+			{},
+			{ PI_TUI_RESIZE_SCROLLBACK: "rebuild", ...env },
+			(_, input) => {
+				input.columns = 120;
+				input.queryCursor = async () => ({ row: term.cursor.y, col: term.cursor.x });
+			},
+		);
+		let offset = output().length;
+		let id = 0;
+		let replay = false;
+		const paint = () => {
+			const history = replay
+				? { id: ++id, kind: "replay" as const, rows: [`history ${driver.columns}`] }
+				: undefined;
+			replay = false;
+			driver.present({ history, viewport: [`live ${driver.columns}x${driver.rows}`], cursor: null });
+			const bytes = output();
+			term.write(bytes.slice(offset));
+			offset = bytes.length;
+		};
+		driver.onReplay(() => {
+			replay = true;
+		});
+		driver.onResize(paint);
+		paint();
+		return {
+			driver,
+			output,
+			resize(columns: number, rows = 6) {
+				term.resize(columns, rows);
+				input.resize(columns, rows);
+			},
+			screen: () => Array.from({ length: term.rows }, (_, i) => term.line(i).trimEnd()).filter(Boolean),
+			replays: () => output().split("\x1b[3J").length - 1,
+		};
+	}
+
+	const forced = { HC_TERMINAL_ID: "t7", PI_TUI_RESIZE_IN_PLACE: "0" };
+	it("rebuilds promptly on width changes and only repaints on height changes, without switching screens", async () => {
+		const app = await session(forced);
+		app.resize(119);
+		expect(app.replays()).toBe(0);
+		await settle();
+		expect(app.replays()).toBe(1);
+		expect(app.screen()).toEqual(["history 119", "live 119x6"]);
+		app.resize(119, 7);
+		await settle();
+		expect(app.replays()).toBe(1);
+		expect(app.output()).not.toMatch(/\x1b\[\?1049[hl]/);
+		expect(app.screen()).toEqual(["history 119", "live 119x7"]);
+		await app.driver.stop();
+	});
+
+	it("keeps the alternate-screen borrow outside Herdr and the in-place default inside it", async () => {
+		const outside = await session({ PI_TUI_RESIZE_IN_PLACE: "0" });
+		outside.resize(119);
+		await settle();
+		expect(outside.output()).toContain("\x1b[?1049h");
+		expect(outside.output()).toContain("\x1b[?1049l");
+		expect(outside.replays()).toBe(1);
+		await outside.driver.stop();
+
+		const inside = await session({ HC_TERMINAL_ID: "t7" });
+		inside.resize(119);
+		await settle();
+		expect(inside.output()).not.toMatch(/\x1b\[\?1049[hl]/);
+		expect(inside.replays()).toBe(0);
+		expect(inside.screen()).toEqual(["live 119x6"]);
+		await inside.driver.stop();
+	});
+
+	it("bounds ten seconds of flips, repainting at the old size and replaying once at a new size", async () => {
+		const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+		const debug = vi.spyOn(logger, "debug").mockImplementation(() => {});
+		const app = await session(forced);
+		const firstFlip = Date.now();
+		for (let i = 0; i < 100; i++) {
+			app.resize(i % 2 ? 120 : 119);
+			vi.advanceTimersByTime(100);
+		}
+		expect(warn).toHaveBeenCalledTimes(1);
+		expect(warn.mock.calls[0]?.[1]).toMatchObject({ firstFlip, count: 3, from: "120x6", to: "119x6" });
+		const early = app.replays();
+		expect(early).toBeLessThanOrEqual(2);
+		await settle(1000);
+		expect(app.replays()).toBe(early);
+		expect(app.screen()).toEqual(["history 120", "live 120x6"]);
+
+		for (let i = 0; i < 21; i++) {
+			app.resize(i % 2 ? 120 : 119);
+			vi.advanceTimersByTime(500);
+		}
+		expect(warn).toHaveBeenCalledTimes(2);
+		const beforeSettle = app.replays();
+		expect(beforeSettle - early).toBeLessThanOrEqual(2);
+		await settle(500);
+		expect(app.replays()).toBe(beforeSettle + 1);
+		expect(app.output()).not.toMatch(/\x1b\[\?1049[hl]/);
+		expect(app.screen()).toEqual(["history 119", "live 119x6"]);
+		expect(debug.mock.calls.at(-1)?.[1]).toMatchObject({ cause: "settle-after-storm" });
+		await app.driver.stop();
 	});
 });
 

@@ -1,13 +1,26 @@
 /**
- * Client side of the browser relay: waiting for it to drive a browser, and asking an outdated one to restart. Nothing
- * on the port means no browser with the extension runs (or its next host is starting); a 503 means no hello yet.
+ * Client side of the browser relay: waiting for it to drive a browser, and asking an outdated one to restart.
+ *
+ * The relay is served by the omp extension's native host for as long as Chrome runs with the extension
+ * (`native-relay.ts`). Nothing on the port therefore means no such browser is running, except right after a
+ * restart, while Chrome starts the next host. A 503 means a relay is up and its browser has not said hello yet,
+ * which takes moments.
+ *
+ * The 503 body ({@link RelayUnavailableInfo}) also says when waiting cannot help: the browser that dialed in is
+ * from an unbound or a different Chrome profile, or the binding file is invalid. Those verdicts are immediate
+ * ({@link RelayWaitOutcome} `profile-*`); {@link relayUnavailableAt} reads the detail that names the fix.
+ *
+ * Relay protocol: a 200 body carries `OMP-Relay-Protocol`, a 503 body `relayProtocol`; a relay answering without
+ * either (stock 18.2.6, legacy 18.1.10) is protocol 1 ({@link relayProtocolOf}).
  */
-import { untilAborted, withTimeout } from "@oh-my-pi/pi-utils";
+import { isRecord, untilAborted, withTimeout } from "@oh-my-pi/pi-utils";
 import { VERSION } from "@oh-my-pi/pi-utils/dirs";
 import { ToolError, throwIfAborted } from "../../tool-errors";
-import { probeCdpResponse } from "../attach";
+import { type CdpProbeResponse, probeCdpResponse } from "../attach";
+import type { ProfileBindingInfo, RelayUnavailableReason } from "./bridge";
 import type { RelayKind } from "./kind";
 import { DISCARDED_TABS_PROTOCOL_VERSION, isOlderOmpVersion, RELAY_RESTART_PATH } from "./protocol";
+import type { RelayUnavailableInfo } from "./server";
 import { discoverWindowsRelay } from "./windows-discovery";
 
 /** How long a relay that is up may go without its browser's hello. */
@@ -17,6 +30,8 @@ const RESTART_WINDOW_MS = 20_000;
 const PROBE_TIMEOUT_MS = 2_000;
 const WSL_RELAY_PROBE_TIMEOUT_MS = 500;
 const POLL_INTERVAL_MS = 150;
+/** Protocol of a relay whose `/json/version` answers carry no protocol field. */
+export const LEGACY_RELAY_PROTOCOL = 1;
 
 /**
  * Outcome of {@link waitForRelayExtension}: `unreachable` when no relay serves, `no-extension` when its browser sent no
@@ -28,7 +43,17 @@ export type RelayWaitOutcome =
 	| "no-extension"
 	| "outdated-relay"
 	| "idle-older-relay"
-	| "outdated-extension";
+	/** The relay extension is older than the running server. */
+	| "outdated-extension"
+	/** An extension is connected but the relay has no binding file yet; {@link relayUnavailableAt} names the fix. */
+	| "profile-unbound"
+	/**
+	 * The relay is bound to another Chrome profile's install and rejected the one that dialed. Returned at once when
+	 * the bound install was never connected; after the hello window when it was (it may revive).
+	 */
+	| "profile-mismatch"
+	/** The relay's binding file is unreadable or malformed. */
+	| "profile-invalid";
 
 type VersionBody = Record<string, unknown>;
 
@@ -47,22 +72,24 @@ function reportedRelayInstance(info: VersionBody | null): string | undefined {
 	if (info && relayVersionOf(info) && typeof info.ompRelayInstance === "string") return info.ompRelayInstance;
 }
 
-/** The `/json/version` status and body (null when not an object) at `cdpUrl`; null when nothing answers. */
+function parseVersionBody(body: string): VersionBody | null {
+	try {
+		const parsed: unknown = JSON.parse(body);
+		return isRecord(parsed) ? parsed : null;
+	} catch {
+		return null;
+	}
+}
+
+/** The `/json/version` status, raw body text and body (null when not an object) at `cdpUrl`; null when nothing answers. */
 async function probeVersion(
 	cdpUrl: string,
 	signal?: AbortSignal,
 	timeoutMs = PROBE_TIMEOUT_MS,
-): Promise<{ status: number; body: VersionBody | null } | null> {
+): Promise<{ status: number; text: string; body: VersionBody | null } | null> {
 	const response = await probeCdpResponse(`${cdpUrl}/json/version`, { timeoutMs, signal });
 	if (response === null) return null;
-	let parsed: unknown = null;
-	try {
-		parsed = JSON.parse(response.body);
-	} catch {}
-	return {
-		status: response.status,
-		body: typeof parsed === "object" && parsed !== null ? (parsed as VersionBody) : null,
-	};
+	return { status: response.status, text: response.body, body: parseVersionBody(response.body) };
 }
 
 /** The Windows relay discovery last verified; reused only after its identity answers again. */
@@ -128,12 +155,102 @@ export async function resolveWslRelay(local: RelayKind, signal?: AbortSignal, bo
 	return discovered;
 }
 
+/**
+ * Relay protocol advertised by a `/json/version` answer: 200 bodies carry `OMP-Relay-Protocol` (string map), 503
+ * bodies `relayProtocol`. Null when the answer is not a relay answer at all (a 2xx that is not a JSON discovery
+ * document, or any other status); an opaque 503 counts as a legacy relay, matching how consumers always adopted it.
+ */
+export function relayProtocolOf(response: CdpProbeResponse | null): number | null {
+	if (response === null) return null;
+	const ok = response.status >= 200 && response.status < 300;
+	if (!ok && response.status !== 503) return null;
+	const parsed = parseVersionBody(response.body);
+	if (parsed === null) return ok ? null : LEGACY_RELAY_PROTOCOL;
+	const raw = ok
+		? (parsed as Record<string, unknown>)["OMP-Relay-Protocol"]
+		: (parsed as Record<string, unknown>).relayProtocol;
+	const value = typeof raw === "string" ? Number(raw) : raw;
+	return typeof value === "number" && Number.isInteger(value) && value >= 1 ? value : LEGACY_RELAY_PROTOCOL;
+}
+
 /** The id of the relay server answering at `cdpUrl`, ready or waiting; null when none answers. */
 async function relayInstanceAt(cdpUrl: string, signal?: AbortSignal): Promise<string | null> {
 	const response = await probeVersion(cdpUrl, signal);
 	if (response === null) return null;
 	const instance = response.body?.ompRelayInstance;
 	return typeof instance === "string" ? instance : "";
+}
+
+const UNAVAILABLE_REASONS: Record<RelayUnavailableReason, true> = {
+	"profile-unbound": true,
+	"profile-mismatch": true,
+	"profile-invalid": true,
+};
+
+function parseProfileBinding(value: unknown): ProfileBindingInfo | undefined {
+	if (!isRecord(value)) return undefined;
+	if (value.state === "invalid" && typeof value.error === "string") return { state: "invalid", error: value.error };
+	if (value.state === "bound" && typeof value.boundFingerprint === "string") {
+		const rejected = value.lastRejected;
+		return {
+			state: "bound",
+			boundFingerprint: value.boundFingerprint,
+			...(isRecord(rejected) && typeof rejected.fingerprint === "string" && typeof rejected.at === "string"
+				? { lastRejected: { fingerprint: rejected.fingerprint, at: rejected.at } }
+				: {}),
+		};
+	}
+	if (value.state === "unbound") {
+		return {
+			state: "unbound",
+			...(typeof value.connectedFingerprint === "string"
+				? { connectedFingerprint: value.connectedFingerprint }
+				: {}),
+		};
+	}
+	return undefined;
+}
+
+/** A 503 body as the client sees it; `ompRelayCdpClients` is read through {@link relayCdpClientsOf} where it matters. */
+export type UnavailableInfo = Omit<RelayUnavailableInfo, "ompRelayCdpClients" | "ompRelayInstance">;
+
+/** Parse a 503 body; null for a non-relay body (foreign server). Fields a legacy relay omits get protocol-1 defaults. */
+function parseUnavailableInfo(body: string): UnavailableInfo | null {
+	const parsed = parseVersionBody(body);
+	if (parsed === null) return null;
+	const info: UnavailableInfo = {
+		ompRelayVersion: relayVersionOf(parsed),
+		error: typeof parsed.error === "string" ? parsed.error : "",
+		relayProtocol: relayProtocolOf({ status: 503, body }) ?? LEGACY_RELAY_PROTOCOL,
+		profileBinding: parseProfileBinding(parsed.profileBinding) ?? { state: "unbound" },
+	};
+	if (typeof parsed.reason === "string" && parsed.reason in UNAVAILABLE_REASONS) {
+		info.reason = parsed.reason as RelayUnavailableReason;
+	}
+	if (typeof parsed.boundSeen === "boolean") info.boundSeen = parsed.boundSeen;
+	return info;
+}
+
+/**
+ * The 503 detail of the relay at `cdpUrl` (reason, the error text that names the fix, the binding): null when it is
+ * ready, unreachable or not a relay. Read it after {@link waitForRelayExtension} returned a `profile-*` outcome.
+ */
+export async function relayUnavailableAt(cdpUrl: string, signal?: AbortSignal): Promise<UnavailableInfo | null> {
+	const response = await probeCdpResponse(`${cdpUrl}/json/version`, { timeoutMs: PROBE_TIMEOUT_MS, signal });
+	if (response === null || response.status !== 503) return null;
+	return parseUnavailableInfo(response.body);
+}
+
+/** Immediate verdict for a 503 the relay attributes to the Chrome profile; null when waiting is right. */
+function refusalOutcome(info: UnavailableInfo): RelayWaitOutcome | null {
+	switch (info.reason) {
+		case "profile-unbound":
+		case "profile-mismatch":
+		case "profile-invalid":
+			return info.reason;
+		case undefined:
+			return null;
+	}
 }
 
 function readyOutcome(parsed: VersionBody | null, windowsRelay: boolean): RelayWaitOutcome {
@@ -148,7 +265,11 @@ function readyOutcome(parsed: VersionBody | null, windowsRelay: boolean): RelayW
 	return "ready";
 }
 
-/** Poll until the relay's browser said hello; `restarted` waits for the next host instead of giving up when unreachable. */
+/**
+ * Poll the relay at `cdpUrl` until its browser said hello. Gives up at once when nothing serves the endpoint, unless
+ * `restarted` (then it waits for the next host), when the relay refuses the browser's Chrome profile (waiting cannot
+ * fix that), and after the hello window when a relay serves without a browser.
+ */
 export async function waitForRelayExtension(
 	cdpUrl: string,
 	signal?: AbortSignal,
@@ -169,8 +290,15 @@ export async function waitForRelayExtension(
 			if (response.status >= 200 && response.status < 300)
 				return readyOutcome(parsed, windowsInstance !== undefined);
 			if (response.status !== 503) return "unreachable";
+			const info = parseUnavailableInfo(response.text);
+			const refused = info ? refusalOutcome(info) : null;
+			// A rejected intruder while the bound install was connected earlier: that install's service worker may
+			// revive within the hello window, so the verdict waits for it. Every other refusal is final.
+			const deferred = refused === "profile-mismatch" && info?.boundSeen ? refused : null;
+			if (refused && !deferred) return refused;
 			helloBy ??= Date.now() + HELLO_WINDOW_MS;
 			if (Date.now() >= helloBy) {
+				if (deferred) return deferred;
 				// A relay from another version reads as outdated: no browser is behind it to blame instead.
 				return windowsInstance === undefined && parsed !== null && relayVersionOf(parsed) !== VERSION
 					? "outdated-relay"

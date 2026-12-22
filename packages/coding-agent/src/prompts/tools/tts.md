@@ -10,6 +10,8 @@ Models are selected through the speech role and its fallback chain:
   - voice_id is forwarded when set; otherwise the model's configured default voice, if any
 - xiaomi-tts: Xiaomi MiMo TTS; MP3 or WAV
   - voice_id names one of the model's preset voices; omitted uses the endpoint default
+- elevenlabs-tts: ElevenLabs; MP3 or WAV; max 10,000 characters
+  - voice_id is an ElevenLabs voice ID; default is the model's configured voice, else speech.elevenlabsVoice
 
 Ordering and output:
 - MP3 request: unconfigured cloud candidates are tried before unconfigured local candidates; explicitly configured speech candidates keep their order.

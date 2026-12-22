@@ -44,14 +44,17 @@ describe("parseAgentFields", () => {
 		["autoloadSkills", { autoloadSkills: "skill-a, skill-b" }, ["skill-a", "skill-b"]],
 		["autoloadSkills", { autoloadSkills: [] }, undefined],
 		["autoloadSkills", {}, undefined],
-		// Only an absent or null `skills` inherits every parent skill; any other declaration is an allowlist.
+		// Only an absent or null `skills` (or `all`) inherits every parent skill; any other declaration is an allowlist.
 		["skills", {}, undefined],
 		["skills", { skills: null }, undefined],
+		["skills", { skills: "all" }, undefined],
+		["skills", { skills: "none" }, []],
 		["skills", { skills: [] }, []],
 		["skills", { skills: "" }, []],
 		["skills", { skills: 42 }, []],
 		["skills", { skills: [" review-* ", 1, "lint"] }, ["review-*", "lint"]],
 		["skills", { skills: "review-*, lint" }, ["review-*", "lint"]],
+		["skills", { skills: ["none", "converge"] }, ["none", "converge"]],
 		["readSummarize", { readSummarize: false }, false],
 		["readSummarize", { readSummarize: true }, true],
 		["readSummarize", { readSummarize: "false" }, false],

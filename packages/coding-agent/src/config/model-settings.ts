@@ -20,14 +20,31 @@ export interface ModelTagDef {
 export type ModelTagsSettings = Record<string, ModelTagDef>;
 
 /**
- * One saved model preset (`modelPresets.<name>`): the role assignments and default thinking level
- * captured by `/modelpreset save` or the model hub. A session on it takes these over `modelRoles`;
- * a `null` role is unset even where config assigns it, and roles the preset leaves out come from config.
+ * Value of the `defaultThinkingLevel` setting — a concrete thinking effort or the `auto`
+ * sentinel; notably narrower than `ConfiguredThinkingLevel`, which also admits `inherit` and `off`.
  */
-export interface ModelPreset {
-	modelRoles: Record<string, string | null>;
-	/** `defaultThinkingLevel` at save time; absent in hand-written presets that leave it alone. */
-	defaultThinkingLevel?: SettingValueOf<typeof cfgDefaultThinkingLevel>;
+export type DefaultThinkingLevel = SettingValueOf<typeof cfgDefaultThinkingLevel>;
+
+/**
+ * One saved model preset (`modelPresets.<name>`): a complete snapshot of the routing settings
+ * captured by `/modelpreset save` or the model hub. A session on it takes `roles`, `fallbackChains`,
+ * `cycleOrder` and `defaultThinkingLevel` over config (never persisted to the global or project
+ * layer by a switch); a role the snapshot leaves out is unset, not inherited from `modelRoles`.
+ */
+export interface ModelPresetV1 {
+	/** Schema version, for forward migration of stored presets. */
+	version: 1;
+	/** Role -> model selector, mirroring `modelRoles`. */
+	roles: Record<string, string>;
+	/** `retry.fallbackChains` snapshot; an empty record means "no chains". */
+	fallbackChains: Record<string, string[]>;
+	/** Quick-switch `cycleOrder` snapshot; an empty array means "no cycle". */
+	cycleOrder: string[];
+	/**
+	 * `defaultThinkingLevel` at capture; resolves roles without an explicit thinking suffix.
+	 * Restricted to the setting's enum — a concrete thinking effort or `auto`, never `inherit`/`off`.
+	 */
+	defaultThinkingLevel: DefaultThinkingLevel;
 }
 
 /**
@@ -51,7 +68,7 @@ const EMPTY_STRING_ARRAY: string[] = [];
 const EMPTY_STRING_RECORD: Record<string, string> = {};
 const DEFAULT_CYCLE_ORDER: string[] = ["smol", "default", "slow"];
 const EMPTY_MODEL_TAGS_RECORD: ModelTagsSettings = {};
-const EMPTY_MODEL_PRESETS_RECORD: Record<string, ModelPreset> = {};
+const EMPTY_MODEL_PRESETS_RECORD: Record<string, ModelPresetV1> = {};
 const EMPTY_AUTH_ACCOUNT_POLICIES: AuthAccountPolicies = [];
 
 // Auth broker — credentials proxied through a remote `omp auth-broker serve`
@@ -165,6 +182,18 @@ export const cfgDisabledProviders = register({
 	pathScoped: { valuesKey: "providers" },
 });
 
+/**
+ * `provider/modelId` glob patterns removed from the model registry (`Bun.Glob`
+ * syntax; `*` stays inside one path segment). A `!` entry re-allows ids an
+ * earlier pattern removed, so exceptions win: `openrouter/openai/*` plus
+ * `!openrouter/openai/*-pro*` hides every OpenRouter OpenAI model except Pro.
+ */
+export const cfgDisabledModels = register({
+	id: "disabledModels",
+	type: "array",
+	default: EMPTY_STRING_ARRAY,
+});
+
 export const cfgModelRoleStorage = register({
 	id: "modelRoleStorage",
 	type: "enum",
@@ -210,7 +239,7 @@ export const cfgJudgmentAttemptTimeoutMs = register({
 	},
 });
 
-/** Named model presets; no settings-panel UI — managed by `/modelpreset` and the model hub. */
+/** Named routing snapshots ({@link ModelPresetV1}); values stay opaque until `parseModelPreset` validates a load. */
 export const cfgModelPresets = register({
 	id: "modelPresets",
 	type: "record",

@@ -32,6 +32,7 @@ import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
 import { getPuppeteerDir } from "@oh-my-pi/pi-utils";
 import puppeteer, { type Browser, type Page, type Protocol } from "puppeteer-core";
 import { type FixtureRelayExtension, prepareRelayExtension } from "./browser-relay-fixture";
+import { grantBrowserFixtureScope } from "./browser-scope";
 import { chromiumAvailable } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
@@ -150,6 +151,7 @@ async function launchRelayFixture(
 	const registryFile = path.join(root, "omp", "installs.json");
 	const server = startRelayServer({
 		port: 0,
+		bindingPath: null,
 		group: false,
 		log(message, data) {
 			if (message === "extension connected") hello.resolve();
@@ -272,12 +274,15 @@ async function launchRelayFixture(
 		}
 		const outcome = await waitForRelayExtension(cdpUrl);
 		if (outcome !== "ready") throw new Error(`Relay fixture handshake failed: ${outcome}`);
+		const origin = `http://127.0.0.1:${pages.port}`;
+		// Runs drive the fixture site (and blank owned tabs) through the automation gate.
+		grantBrowserFixtureScope(session, [origin]);
 		return {
 			browser,
 			inExtension,
 			server,
 			cdpUrl,
-			origin: `http://127.0.0.1:${pages.port}`,
+			origin,
 			downloads,
 			async heldDownload(index) {
 				while (held.length <= index) await heldArrived.promise;
@@ -296,12 +301,12 @@ function chromeTabId(targetId: string): number {
 	return Number(targetId.slice(targetId.lastIndexOf(".") + 1));
 }
 
-const session = {
+const session = grantBrowserFixtureScope({
 	cwd: process.cwd(),
 	hasUI: false,
 	settings: Settings.isolated(),
 	getSessionFile: () => null,
-} as unknown as ToolSession;
+} as unknown as ToolSession);
 
 function run(name: string, code: string, timeoutMs = 10_000) {
 	return runInTab(name, { code, timeoutMs, session });
@@ -422,7 +427,6 @@ async function emptiedFrames(page: Page): Promise<number> {
 		await cdp.detach();
 	}
 }
-
 describe.skipIf(!CHROMIUM_AVAILABLE)("relay tab ownership", () => {
 	it("keeps another connection's cross-site frame alive when a page disables auto-attach", async () => {
 		await withRelay(async ({ fixture }) => {

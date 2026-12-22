@@ -26,6 +26,8 @@ import type {
 	AsyncJobDetails,
 	AsyncJobFilter,
 	AsyncJobManagerApi,
+	AsyncJobNoticePolicy,
+	AsyncJobNoticeSink,
 	AsyncJobProcess,
 	AsyncJobRegisterOptions,
 	AsyncJobRun,
@@ -443,6 +445,17 @@ export class RemoteAsyncJobManager
 				ownerId,
 				(jobId, text, job) => sink(jobId, text, job ? this.#row(job) : undefined),
 				notify,
+			),
+		);
+	}
+
+	registerNoticeSink(ownerId: string, sink: AsyncJobNoticeSink, policy: AsyncJobNoticePolicy): () => void {
+		return localUnsubscribe(
+			this.#remote.callSync(
+				"registerNoticeSink",
+				ownerId,
+				(jobId, text, job) => sink(jobId, text, this.#row(job)),
+				policy,
 			),
 		);
 	}

@@ -46,6 +46,32 @@ describe("task description agent tool grants", () => {
 		expect(line("task")).not.toContain("tools:");
 	});
 
+	it("does not present an external agent's lent tools as its whole, read-only grant", async () => {
+		const agent = (name: string, tools: string[], command?: string) => ({
+			name,
+			description: name,
+			systemPrompt: "",
+			tools,
+			...(command ? { acp: { command, args: [] } } : {}),
+			source: "user" as const,
+		});
+		vi.spyOn(discoveryModule, "discoverAgents").mockResolvedValue({
+			agents: [
+				agent("lookout", ["read", "grep"]),
+				agent("ext", ["read", "grep"], "agy"),
+				agent("ext-bare", [], "agy"),
+			],
+			projectAgentsDir: null,
+		});
+		const line = await agentLines(createSession("/tmp/omp-agent-list-tools", Settings.isolated()));
+
+		expect(line("lookout")).toContain("read-only");
+		expect(line("ext")).not.toContain("read-only");
+		expect(line("ext")).toContain("lends: read, grep");
+		expect(line("ext-bare")).not.toContain("read-only");
+		expect(line("ext-bare")).not.toContain("lends");
+	});
+
 	it("names the ordered model candidates each agent runs on, through its override or role", async () => {
 		const agent = (name: string, model?: string) => ({
 			name,

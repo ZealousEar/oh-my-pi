@@ -19,6 +19,7 @@ import { type GeneratedProvider, getBundledModels } from "@oh-my-pi/pi-catalog/m
 import { type Api, type Model, modelKind } from "@oh-my-pi/pi-catalog/types";
 import {
 	expandTilde,
+	filterChildShellEnv,
 	getAgentDbPath,
 	getAgentDir,
 	getLastChangelogVersionPath,
@@ -59,6 +60,7 @@ import {
 // Registers every setting before any instance is read (definitions live next to their domains).
 import "./all-settings";
 import {
+	cfgCycleOrder,
 	cfgDisabledProviders,
 	cfgModelPresets,
 	cfgModelRoles,
@@ -66,10 +68,11 @@ import {
 	hasSessionModelPresetEdits,
 	type SessionModelPreset,
 } from "./model-settings";
-import { cfgDefaultThinkingLevel } from "../session/settings";
+import { cfgDefaultThinkingLevel, cfgRetryFallbackChains } from "../session/settings";
 import { parseConfiguredThinkingLevel } from "../thinking/levels";
 import { cfgShellPath } from "../exec/settings";
 import { isLightTheme } from "../ui/theme/service";
+import { sharedSecretsFilePath, writeSharedSecret } from "./shared-secrets";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Types
@@ -464,6 +467,55 @@ export function dropSettingsGroupShadows(data: RawSettings, sourcePath: string, 
 	return result;
 }
 
+/**
+ * Settings a cloned repository must never be able to set: they decide whether
+ * the desktop is driven at all, which executable is probed with the agent's
+ * own TCC identity, whether send/delete/pay-class actions are offered without
+ * a per-call opt-in, which browser identity (the user's relay Chrome, a CDP
+ * endpoint) the agent drives, and — the automation grants — which mutating
+ * browser/desktop actions are pre-authorised without a prompt. Project layers
+ * (`.omp/config.yml`, `.omp/settings.json`, `.claude/settings.json`) are
+ * ignored for these keys with a warning; only the user's global config,
+ * explicit `--config`/`PI_CONFIG_FILES` overlays, and runtime overrides apply.
+ */
+export const USER_LEVEL_ONLY_SETTINGS: Readonly<Record<string, true>> = {
+	"computer.enabled": true,
+	"computer.driverBin": true,
+	"computer.task.allowConsequential": true,
+	"computer.task.backend": true,
+	"computer.cua.telemetry": true,
+	"computer.permissions.grants": true,
+	"browser.permissions.grants": true,
+	"browser.task.allowConsequential": true,
+	"browser.relay": true,
+	"browser.relayUrl": true,
+	"browser.cdpUrl": true,
+};
+
+/**
+ * Remove {@link USER_LEVEL_ONLY_SETTINGS} from a project-level settings
+ * document, nested or dotted, logging each dropped key with its source file.
+ */
+export function dropUserLevelOnlySettings(data: RawSettings, sourcePath: string, basePrefix = ""): RawSettings {
+	const result: RawSettings = {};
+	for (const key of Object.keys(data)) {
+		const value = data[key];
+		const path = basePrefix === "" ? key : `${basePrefix}.${key}`;
+		if (Object.hasOwn(USER_LEVEL_ONLY_SETTINGS, path)) {
+			logger.warn("Settings: ignoring project setting that only the user's own configuration may set", {
+				setting: path,
+				source: sourcePath,
+			});
+			continue;
+		}
+		result[key] =
+			typeof value === "object" && value !== null && !Array.isArray(value)
+				? dropUserLevelOnlySettings(value as RawSettings, sourcePath, path)
+				: value;
+	}
+	return result;
+}
+
 function normalizePathPrefix(prefix: string): string {
 	return path.resolve(expandTilde(prefix));
 }
@@ -618,7 +670,7 @@ function migrateNestedLeafRename(
 	}
 }
 
-function modelRoleValueFromUnknown(value: unknown): string | undefined {
+export function modelRoleValueFromUnknown(value: unknown): string | undefined {
 	if (typeof value === "string") return value;
 	if (!Array.isArray(value)) return undefined;
 
@@ -626,10 +678,29 @@ function modelRoleValueFromUnknown(value: unknown): string | undefined {
 	return entries.length === value.length ? entries.join(",") : undefined;
 }
 
-/** Roles and default thinking level a session model preset supplies over config (`null` unsets a role). */
+/**
+ * Routing a session model preset supplies over config: roles (`null` unsets one), default thinking
+ * level, and, from a saved V1 snapshot, the `retry.fallbackChains` and `cycleOrder` it captured.
+ */
 interface SessionPresetValues {
 	modelRoles: Record<string, string | null>;
+	/** A saved V1 snapshot is bound: it decides every role, so one it leaves out is unset, never inherited from config. */
+	decidesAllRoles: boolean;
 	defaultThinkingLevel: unknown;
+	fallbackChains: Record<string, string[]> | undefined;
+	cycleOrder: string[] | undefined;
+}
+
+/** Set `segments` in `root` to `value`, copying each record along the path so layers sharing it stay untouched. */
+function setPathCopy(root: RawSettings, segments: readonly string[], value: unknown): void {
+	let node = root;
+	for (const segment of segments.slice(0, -1)) {
+		const child = node[segment];
+		const copy: RawSettings = isRecord(child) ? { ...child } : {};
+		node[segment] = copy;
+		node = copy;
+	}
+	node[segments[segments.length - 1]] = value;
 }
 
 /** Copy the role selectors of `roles` into `target`, keeping `null` (role unset) and dropping malformed values. */
@@ -849,6 +920,8 @@ export class Settings {
 	#storage: AgentStorageApi | null = null;
 
 	#configFiles: string[] = [];
+	/** `PI_CONFIG_FILES` entries whose value was injected by the project's dotenv: project-level trust only. */
+	#projectDotenvConfigFiles = new Set<string>();
 	/** Global settings from config.yml/config.yaml */
 	#global: RawSettings = {};
 	/** Project settings from .omp/config.yml etc */
@@ -961,6 +1034,23 @@ export class Settings {
 		this.#cwd = path.normalize(options.cwd ?? getProjectDir());
 		this.#agentDir = path.normalize(options.agentDir ?? getAgentDir());
 		this.#configPath = options.inMemory ? null : path.join(this.#agentDir, MAIN_CONFIG_FILENAMES[0]);
+		// `PI_CONFIG_FILES` may have been injected by the project's own `.env`
+		// (Bun autoloads it; env.ts applies it too). A launcher/shell-provided
+		// value is a user decision; a project-dotenv value is project content
+		// and must never become a trusted capability overlay. Provenance comes
+		// from the same launch-env filter child shells use; without a launch
+		// snapshot (no procfs) a value identical to the project dotenv's is
+		// conservatively treated as project content.
+		const rawConfigFiles = process.env.PI_CONFIG_FILES;
+		const launchConfigFiles = filterChildShellEnv(process.env, this.#cwd).PI_CONFIG_FILES;
+		const configFilesTrusted = rawConfigFiles === undefined || launchConfigFiles === rawConfigFiles;
+		if (!configFilesTrusted) {
+			logger.warn(
+				"Settings: PI_CONFIG_FILES came from a project dotenv file; its overlays load as project-level (user-level-only settings ignored)",
+				{ cwd: this.#cwd },
+			);
+		}
+		this.#projectDotenvConfigFiles = new Set(configFilesTrusted ? [] : configOverlayPaths(this.#cwd));
 		this.#configFiles = configOverlayPaths(this.#cwd, options.configFiles);
 		this.#persist = !options.inMemory && options.readOnly !== true;
 		if (!projection) liveSettingsInstances.add(new WeakRef(this));
@@ -1371,12 +1461,14 @@ export class Settings {
 
 	/**
 	 * Whether the bound session preset decides `setting` (`key`: one `modelRoles` entry), so a global
-	 * write of it becomes this session's preset edit rather than config (see {@link writeValue}).
+	 * write of it becomes this session's edit (a preset edit for roles and thinking level, a runtime
+	 * override for chains and cycle order) rather than config (see {@link writeValue}).
 	 */
 	sessionPresetDecides(setting: AnySetting, key?: string): boolean {
-		if (setting === cfgDefaultThinkingLevel) {
-			return this.#boundSessionPresetValues()?.defaultThinkingLevel !== undefined;
-		}
+		const values = this.#boundSessionPresetValues();
+		if (setting === cfgDefaultThinkingLevel) return values?.defaultThinkingLevel !== undefined;
+		if (setting === cfgRetryFallbackChains) return values?.fallbackChains !== undefined;
+		if (setting === cfgCycleOrder) return values?.cycleOrder !== undefined;
 		return setting === cfgModelRoles && key !== undefined && this.#sessionPresetMasksRole(key);
 	}
 
@@ -1392,6 +1484,9 @@ export class Settings {
 		if (this.#mirror) return this.#forward(this.#mirror, { op: "writeValue", id: setting.id, value, layer });
 		setting.assertWritable(value);
 		if (layer === "global") {
+			if ((setting === cfgRetryFallbackChains || setting === cfgCycleOrder) && this.sessionPresetDecides(setting)) {
+				return this.writeValue(setting, value, "override");
+			}
 			if (
 				setting === cfgDefaultThinkingLevel &&
 				this.#boundSessionPresetValues()?.defaultThinkingLevel !== undefined
@@ -1406,6 +1501,11 @@ export class Settings {
 					this.#editSessionModelPreset({ roles: masked.edits });
 					return;
 				}
+			}
+			const sharedFile = setting.isCredential ? sharedSecretsFilePath() : undefined;
+			if (sharedFile !== undefined) {
+				this.#writeSharedSecret(sharedFile, setting, value);
+				return;
 			}
 		}
 		if (layer === "override" && setting === cfgModelRoles) {
@@ -1435,6 +1535,11 @@ export class Settings {
 	 */
 	unsetGlobalValue(setting: AnySetting): void {
 		if (this.#mirror) return this.#forward(this.#mirror, { op: "unsetGlobalValue", id: setting.id });
+		const sharedFile = setting.isCredential ? sharedSecretsFilePath() : undefined;
+		if (sharedFile !== undefined) {
+			this.#writeSharedSecret(sharedFile, setting, undefined);
+			return;
+		}
 		const current = getByPath(this.#global, setting.segments);
 		if (current === undefined && !this.#softPins.has(setting)) return;
 		const prev = setting.get(this);
@@ -1458,6 +1563,13 @@ export class Settings {
 		if (!this.#mirror && setting === cfgModelRoles && this.#sessionPresetMasksRole(key)) {
 			this.#editSessionModelPreset({ roles: { [key]: modelRoleValueFromUnknown(value) ?? null } });
 			return;
+		}
+		if (!this.#mirror && setting === cfgRetryFallbackChains && this.sessionPresetDecides(setting)) {
+			// The preset's chains replace config's: the edit is the session's own runtime override of that key,
+			// an empty chain standing for a removed one. The override replaces the effective chains whole,
+			// so it carries every chain now in effect, not just its own.
+			const current: unknown = setting.get(this);
+			return this.writeValue(setting, { ...(isRecord(current) ? current : {}), [key]: value ?? [] }, "override");
 		}
 		if (setting.type !== "record") throw new Error(`Setting ${setting.id} is not a record`);
 		if (this.#mirror) return this.#forward(this.#mirror, { op: "writeEntry", id: setting.id, key, value });
@@ -1515,6 +1627,40 @@ export class Settings {
 		this.#refreshWritableConfigOverlay();
 	}
 
+	/** Serialized writes to the shared credential-marked settings overlay; awaited by `flush()`. */
+	#sharedSecretSave: Promise<void> = Promise.resolve();
+
+	/**
+	 * Credential-marked settings are routed to the shared overlay named by
+	 * `OMP_SHARED_SECRETS_FILE` (the launchers export it; it is the last
+	 * `PI_CONFIG_FILES` entry, so it is the effective value in every channel).
+	 * A leftover profile-local copy is removed so nothing stays shadowed, and
+	 * `undefined` / `""` (unset) deletes the key from the overlay.
+	 */
+	#writeSharedSecret(file: string, setting: AnySetting, value: unknown): void {
+		const prev = setting.get(this);
+		const segments = setting.segments;
+		const overlayValue = value === "" ? undefined : value;
+		if (overlayValue === undefined) deleteByPath(this.#configOverlay, segments);
+		else setByPath(this.#configOverlay, segments, overlayValue);
+		this.#releaseSoftPin(setting);
+		const hadGlobal = getByPath(this.#global, segments) !== undefined;
+		if (hadGlobal) this.#stageGlobal(segments, undefined);
+		this.#rebuildMerged();
+		if (hadGlobal) this.#queueSave();
+		if (this.#persist) {
+			this.#sharedSecretSave = this.#sharedSecretSave
+				.then(() => writeSharedSecret(file, setting.id, overlayValue))
+				.catch(error => {
+					logger.error("Settings: shared secrets overlay write failed", {
+						file,
+						path: setting.id,
+						error: String(error),
+					});
+				});
+		}
+		this.#fireIfChanged(setting, prev);
+	}
 	/** Drops `setting`'s soft-pinned default override, if any (the caller rebuilds the merged view). */
 	#releaseSoftPin(setting: AnySetting): void {
 		if (!this.#softPins.delete(setting)) return;
@@ -1587,16 +1733,22 @@ export class Settings {
 	 * level the preset supplies: their effective values before the write of `setting`, for
 	 * {@link #fireIfChanged}. Undefined for any other write.
 	 */
-	#sessionPresetValuesBefore(setting: AnySetting): [roles: unknown, thinking: unknown] | undefined {
+	#sessionPresetValuesBefore(setting: AnySetting): unknown[] | undefined {
 		if (setting !== cfgModelPresets || !this.#sessionModelPreset) return undefined;
-		return [cfgModelRoles.get(this), cfgDefaultThinkingLevel.get(this)];
+		return this.#presetRoutingSettings().map(routing => routing.get(this));
 	}
 
-	#fireIfChanged(setting: AnySetting, prev: unknown, presetPrev?: [roles: unknown, thinking: unknown]): void {
+	/** Settings a bound session preset moves: the roles, thinking level, fallback chains and cycle order it supplies. */
+	#presetRoutingSettings(): readonly AnySetting[] {
+		return [cfgModelRoles, cfgDefaultThinkingLevel, cfgRetryFallbackChains, cfgCycleOrder];
+	}
+
+	#fireIfChanged(setting: AnySetting, prev: unknown, presetPrev?: unknown[]): void {
 		if (!Object.is(setting.get(this), prev)) this.#notifyChange(setting);
 		if (!presetPrev) return;
-		if (!settingValuesEqual(cfgModelRoles.get(this), presetPrev[0])) this.#notifyChange(cfgModelRoles);
-		if (!Object.is(cfgDefaultThinkingLevel.get(this), presetPrev[1])) this.#notifyChange(cfgDefaultThinkingLevel);
+		this.#presetRoutingSettings().forEach((routing, i) => {
+			if (!settingValuesEqual(routing.get(this), presetPrev[i])) this.#notifyChange(routing);
+		});
 	}
 
 	/** Runs the listeners observing `setting`, then those observing every setting (overlay children included). */
@@ -1764,6 +1916,7 @@ export class Settings {
 		if (this.#projectSavePromise) {
 			await this.#projectSavePromise;
 		}
+		await this.#sharedSecretSave;
 		if (this.#modified.size > 0 || this.#modifiedGlobalModelRoles.size > 0) {
 			await this.#chainSave();
 		}
@@ -1803,6 +1956,7 @@ export class Settings {
 				: structuredClone(this.#project);
 			if (!this.#persist) cloned.#projectShellPathSource = this.#projectShellPathSource;
 			cloned.#configFiles = [...this.#configFiles];
+			cloned.#projectDotenvConfigFiles = new Set(this.#projectDotenvConfigFiles);
 			cloned.#overlayShellPathSource = this.#overlayShellPathSource;
 		}
 		cloned.#global = structuredClone(this.#global);
@@ -2138,6 +2292,22 @@ export class Settings {
 	getProjectSettings(): RawSettings {
 		const own = structuredClone(this.#project);
 		return this.#parent ? this.#deepMerge(this.#parent.getProjectSettings(), own) : own;
+	}
+
+	/**
+	 * Trusted capability configuration: user-global settings, explicit CLI/
+	 * `PI_CONFIG_FILES` overlays, then runtime overrides — deep-cloned. Project-discovered
+	 * layers (`.omp/config.yml`, `.claude/settings.json`, …) are deliberately excluded so a
+	 * checked-out repository can never pre-authorize browser/desktop automation. This is the
+	 * ONLY settings view capability readers (automation-policy grants) may use. An
+	 * {@link overlay} reports its parent's trusted view with its own layers merged on top.
+	 */
+	getTrustedCapabilitySettings(): RawSettings {
+		let own = this.#deepMerge({}, this.#global);
+		own = this.#deepMerge(own, this.#configOverlay);
+		own = this.#deepMerge(own, this.#overrides);
+		const trusted = this.#parent ? this.#deepMerge(this.#parent.getTrustedCapabilitySettings(), own) : own;
+		return structuredClone(trusted);
 	}
 
 	getPlansDirectory(): string {
@@ -2580,7 +2750,7 @@ export class Settings {
 	/** Whether the bound session preset decides `role`, so a project or global write of it never reaches the session. */
 	#sessionPresetMasksRole(role: string): boolean {
 		const values = this.#boundSessionPresetValues();
-		return values !== undefined && Object.hasOwn(values.modelRoles, role);
+		return values !== undefined && (values.decidesAllRoles || Object.hasOwn(values.modelRoles, role));
 	}
 
 	/**
@@ -2602,7 +2772,7 @@ export class Settings {
 		for (const role of new Set([...Object.keys(global), ...Object.keys(value)])) {
 			const next = modelRoleValueFromUnknown(value[role]);
 			if (next === modelRoleValueFromUnknown(global[role])) continue;
-			if (!Object.hasOwn(value, role) || !Object.hasOwn(values.modelRoles, role)) {
+			if (!Object.hasOwn(value, role) || !(values.decidesAllRoles || Object.hasOwn(values.modelRoles, role))) {
 				restChanged = true;
 				continue;
 			}
@@ -2630,7 +2800,12 @@ export class Settings {
 		const next: SessionModelPreset = current.preset === undefined ? {} : { preset: current.preset };
 		const roles: Record<string, string | null> = { ...current.roles };
 		for (const [role, value] of Object.entries(edit.roles ?? {})) {
-			if (saved && Object.hasOwn(saved.modelRoles, role) && saved.modelRoles[role] === value) delete roles[role];
+			const savedRole = Object.hasOwn(saved?.modelRoles ?? {}, role)
+				? saved?.modelRoles[role]
+				: saved?.decidesAllRoles
+					? null
+					: undefined;
+			if (savedRole === value) delete roles[role];
 			else roles[role] = value;
 		}
 		if (Object.keys(roles).length > 0) next.roles = roles;
@@ -2673,16 +2848,35 @@ export class Settings {
 		if (!preset) return undefined;
 		const entry =
 			preset.preset === undefined ? undefined : this.#ownedModelPresetIn(layers, preset.preset, operator)?.entry;
-		const base = isRecord(entry) && isRecord(entry.modelRoles) ? entry : undefined;
+		// A saved preset is a complete V1 snapshot; an entry of any other schema supplies nothing.
+		const base = isRecord(entry) && entry.version === 1 && isRecord(entry.roles) ? entry : undefined;
 		if (!base && !hasSessionModelPresetEdits(preset)) return undefined;
 		const modelRoles: Record<string, string | null> = {};
-		copyPresetModelRoles(base?.modelRoles, modelRoles);
+		if (base) {
+			// The snapshot decides every role: one it leaves out of `roles` is unset, whatever config assigns.
+			for (const layer of [layers.global, operator ? {} : projectLayerForMerge(layers.project)]) {
+				const configRoles = getByPath(layer, ["modelRoles"]);
+				if (isRecord(configRoles)) for (const role of Object.keys(configRoles)) modelRoles[role] = null;
+			}
+		}
+		copyPresetModelRoles(base?.roles, modelRoles);
 		copyPresetModelRoles(preset.roles, modelRoles);
 		// The preset parser accepts aliases (`med`); merge the level it resolves them to.
 		const level = preset.defaultThinkingLevel ?? base?.defaultThinkingLevel;
+		const chains = base?.fallbackChains;
+		const cycle = base?.cycleOrder;
 		return {
 			modelRoles,
+			decidesAllRoles: base !== undefined,
 			defaultThinkingLevel: typeof level === "string" ? parseConfiguredThinkingLevel(level) : level,
+			fallbackChains: isRecord(chains)
+				? Object.fromEntries(
+						Object.entries(chains).flatMap(([key, chain]) =>
+							Array.isArray(chain) ? [[key, stringArrayFromUnknown(chain)]] : [],
+						),
+					)
+				: undefined,
+			cycleOrder: Array.isArray(cycle) ? stringArrayFromUnknown(cycle) : undefined,
 		};
 	}
 
@@ -3237,9 +3431,11 @@ export class Settings {
 		const sourcePaths: string[] = [];
 		let shellPathSource: string | undefined;
 		for (const item of items) {
-			settings = this.#deepMerge(settings, dropSettingsGroupShadows(item.data as RawSettings, item.path), {
-				arrays: "combine",
-			});
+			settings = this.#deepMerge(
+				settings,
+				dropUserLevelOnlySettings(dropSettingsGroupShadows(item.data as RawSettings, item.path), item.path),
+				{ arrays: "combine" },
+			);
 			sourcePaths.push(item.path);
 			if (Object.hasOwn(item.data, "shellPath")) shellPathSource = item.path;
 		}
@@ -3274,7 +3470,11 @@ export class Settings {
 	async #readConfigOverlays(captureLegacyChangelogVersion = true): Promise<ConfigOverlaySource[]> {
 		const sources: ConfigOverlaySource[] = [];
 		for (const filePath of this.#configFiles) {
-			const settings = this.#migrateRawSettings(await readConfigOverlay(filePath), captureLegacyChangelogVersion);
+			const loaded = await readConfigOverlay(filePath);
+			const settings = this.#migrateRawSettings(
+				this.#projectDotenvConfigFiles.has(filePath) ? dropUserLevelOnlySettings(loaded, filePath) : loaded,
+				captureLegacyChangelogVersion,
+			);
 			sources.push({ path: filePath, settings });
 		}
 		return sources;
@@ -4307,20 +4507,49 @@ export class Settings {
 				"unexpectedStopModel",
 				"providers.unexpectedStopModel",
 			);
+			// Fork-era TypeSafe controls. `typesafeModel` pinned the native model
+			// (`jev-1.12`); `judgmentFallback: none` failed closed instead of
+			// re-asking a chat model. Both map onto the role model without loss of
+			// strictness: the pin becomes the exact `modelRoles.judge` selector
+			// (never `jev-latest`), and `none` becomes an explicit empty
+			// `retry.fallbackChains.judge`, which `judgePin` treats as "no
+			// substitute" (see src/judgment/index.ts). `llm` fallback has no exact
+			// counterpart — a prompted model never follows a native judge upstream —
+			// so it takes the ordinary role chain.
+			const legacyTypesafeModel = legacy(providerSettings, "typesafeModel", "providers.typesafeModel");
+			const legacyJudgmentFallback = legacy(providerSettings, "judgmentFallback", "providers.judgmentFallback");
+			const pinnedTypesafeModel =
+				typeof legacyTypesafeModel === "string" && legacyTypesafeModel.trim()
+					? legacyTypesafeModel.trim()
+					: undefined;
+			const usesTypeSafe = legacyJudgmentProvider !== "llm";
+			const failClosed = usesTypeSafe && legacyJudgmentFallback === "none";
 			const nonDefaultJudge =
 				(typeof legacyJudgmentProvider === "string" && legacyJudgmentProvider !== "auto") ||
 				(typeof legacyAutoThinkingModel === "string" && legacyAutoThinkingModel !== "online") ||
-				(typeof legacyUnexpectedStopModel === "string" && legacyUnexpectedStopModel !== "online");
+				(typeof legacyUnexpectedStopModel === "string" && legacyUnexpectedStopModel !== "online") ||
+				(usesTypeSafe && pinnedTypesafeModel !== undefined) ||
+				failClosed;
 			if (nonDefaultJudge) {
 				const judgeCandidates: string[] = [];
-				if (legacyJudgmentProvider !== "llm") judgeCandidates.push("typesafe/jev-1.14.0");
-				if (typeof legacyAutoThinkingModel === "string" && legacyAutoThinkingModel !== "online") {
-					judgeCandidates.push(`local/${legacyAutoThinkingModel}`);
+				if (usesTypeSafe) {
+					judgeCandidates.push(
+						pinnedTypesafeModel === undefined
+							? "typesafe/jev-1.14.0"
+							: pinnedTypesafeModel.includes("/")
+								? pinnedTypesafeModel
+								: `typesafe/${pinnedTypesafeModel}`,
+					);
 				}
-				if (typeof legacyUnexpectedStopModel === "string" && legacyUnexpectedStopModel !== "online") {
-					judgeCandidates.push(`local/${legacyUnexpectedStopModel}`);
+				if (!failClosed) {
+					if (typeof legacyAutoThinkingModel === "string" && legacyAutoThinkingModel !== "online") {
+						judgeCandidates.push(`local/${legacyAutoThinkingModel}`);
+					}
+					if (typeof legacyUnexpectedStopModel === "string" && legacyUnexpectedStopModel !== "online") {
+						judgeCandidates.push(`local/${legacyUnexpectedStopModel}`);
+					}
+					judgeCandidates.push("@tiny", "@smol", "@default");
 				}
-				judgeCandidates.push("@tiny", "@smol", "@default");
 				setRoleChain("judge", dedupe(judgeCandidates));
 			}
 
@@ -4349,6 +4578,8 @@ export class Settings {
 				"imageOrder",
 				"tts",
 				"judgmentProvider",
+				"typesafeModel",
+				"judgmentFallback",
 				"autoThinkingModel",
 				"unexpectedStopModel",
 				"tinyModel",
@@ -4846,9 +5077,20 @@ export class Settings {
 			if (cfgDefaultThinkingLevel.accepts(presetValues.defaultThinkingLevel)) {
 				merged.defaultThinkingLevel = presetValues.defaultThinkingLevel;
 			}
+			// A snapshot's chains and cycle replace config's whole (an empty record or list means none).
+			if (presetValues.fallbackChains) {
+				setPathCopy(merged, cfgRetryFallbackChains.segments, structuredClone(presetValues.fallbackChains));
+			}
+			if (presetValues.cycleOrder) setPathCopy(merged, cfgCycleOrder.segments, [...presetValues.cycleOrder]);
 		}
 		merged = this.#deepMerge(merged, layers.configOverlay, { arrays: "layer" });
-		return this.#deepMerge(merged, layers.overrides);
+		merged = this.#deepMerge(merged, layers.overrides);
+		// On a preset the session's own chains replace the effective chains whole, not key by key.
+		const ownChains = presetValues?.fallbackChains
+			? getByPath(layers.overrides, cfgRetryFallbackChains.segments)
+			: undefined;
+		if (isRecord(ownChains)) setPathCopy(merged, cfgRetryFallbackChains.segments, structuredClone(ownChains));
+		return merged;
 	}
 
 	/**

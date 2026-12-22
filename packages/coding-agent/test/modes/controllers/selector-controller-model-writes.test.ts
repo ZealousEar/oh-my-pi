@@ -315,10 +315,11 @@ describe("SelectorController model selector writes", () => {
 		if (edit === "fallback chain") {
 			expect(saved).toEqual({ retry: { fallbackChains: { slow: ["user/slow-fallback"] } } });
 		} else {
-			expect(saved).toMatchObject({ modelPresets: { mine: { modelRoles: { smol: null } } } });
+			// A preset is a complete snapshot: the cleared role is left out, which unsets it over config too.
+			expect((saved.modelPresets as Record<string, { roles: object }>).mine?.roles).not.toHaveProperty("smol");
 			expect(await session!.newSession()).toBe(true);
 			expect(settings.getModelRole("smol")).toBe(smol);
-			await hub.onSwitchPreset?.("mine");
+			await hub.onApplyPreset?.("mine");
 			expect(settings.getModelRole("smol")).toBeUndefined();
 			expect(showError).not.toHaveBeenCalled();
 		}
@@ -359,7 +360,13 @@ describe("SelectorController model selector writes", () => {
 			...(named && {
 				modelPreset: "work",
 				modelPresets: {
-					work: { modelRoles: { default: defaultRole, smol: defaultRole }, defaultThinkingLevel: "low" },
+					work: {
+						version: 1,
+						roles: { default: defaultRole, smol: defaultRole },
+						fallbackChains: {},
+						cycleOrder: ["smol", "default", "slow"],
+						defaultThinkingLevel: "low",
+					},
 				},
 			}),
 		});

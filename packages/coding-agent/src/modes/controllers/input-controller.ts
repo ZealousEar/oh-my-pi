@@ -210,6 +210,14 @@ function holdUntilSettled(hold: PasteHold): PasteHold {
 
 /** Longest a pasted video's probe and preview may take before its path lands as text instead. */
 const VIDEO_PASTE_TIMEOUT_MS = 30_000;
+/** Opening tag of a prompt inserted from Herdr's snippet bank; the bank finds its uses by this tag in the sent message. */
+const SAVED_PROMPT_RE = /^<saved-prompt id="\d{6}-[0-9a-f]{4}" v="\d+" use="[0-9a-f]{12}"/;
+
+/** Whether a paste is a saved prompt. It always becomes a text chip: saved to a file, its tag would not be sent. */
+function isSavedPrompt(content: RichText): boolean {
+	const [head] = flattenRichText(content);
+	return typeof head === "string" && SAVED_PROMPT_RE.test(head);
+}
 
 /** One paste into an image-accepting prompt; `finish` delivers what it collected, in order. */
 interface PromptImagePaste {
@@ -522,7 +530,7 @@ export class InputController {
 			this.handleLargePaste(text, lineCount);
 			return true;
 		}
-		if (!this.#savesLargePasteToFile(text, lineCount) && !this.#largePasteOpensMenu(lineCount)) return false;
+		if (!this.#savesLargePasteToFile(text, lineCount) && !this.#largePasteOpensMenu(text, lineCount)) return false;
 		const pending = { text, lineCount };
 		this.#pendingLargePaste = pending;
 		queueMicrotask(() => {
@@ -3510,7 +3518,7 @@ export class InputController {
 				const lineCount = text.split("\n").length;
 				if (
 					collapsesPaste(text) &&
-					(this.#savesLargePasteToFile(text, lineCount) || this.#largePasteOpensMenu(lineCount))
+					(this.#savesLargePasteToFile(text, lineCount) || this.#largePasteOpensMenu(text, lineCount))
 				) {
 					await this.#pasteLargeRichText(text, lineCount, images, hold);
 					return;
@@ -3924,15 +3932,15 @@ export class InputController {
 	 * collapse to a text chip.
 	 */
 	handleLargePaste(text: string, lineCount: number): void {
-		if (this.#savesLargePasteToFile(text, lineCount) || this.#largePasteOpensMenu(lineCount))
+		if (this.#savesLargePasteToFile(text, lineCount) || this.#largePasteOpensMenu(text, lineCount))
 			void this.#resolveLargePaste(text, lineCount);
 		else this.ctx.composer.insertTextAttachment(text);
 	}
 
 	/** Whether a paste of `lineCount` lines reaches the large-paste menu (`paste.largeMenuThreshold`). */
-	#largePasteOpensMenu(lineCount: number): boolean {
+	#largePasteOpensMenu(content: RichText, lineCount: number): boolean {
 		const threshold = cfgPasteLargeMenuThreshold.get(this.ctx.settings);
-		return threshold > 0 && lineCount >= threshold;
+		return threshold > 0 && lineCount >= threshold && !isSavedPrompt(content);
 	}
 
 	/**
@@ -3941,7 +3949,7 @@ export class InputController {
 	 */
 	#savesLargePasteToFile(content: RichText, lineCount: number): content is string {
 		const threshold = cfgPasteAutoFileThreshold.get(this.ctx.settings);
-		return threshold > 0 && lineCount > threshold && typeof content === "string";
+		return threshold > 0 && lineCount > threshold && typeof content === "string" && !isSavedPrompt(content);
 	}
 
 	/**
@@ -3952,7 +3960,7 @@ export class InputController {
 	async #resolveLargePaste(content: RichText, lineCount: number): Promise<void> {
 		if (this.#savesLargePasteToFile(content, lineCount)) {
 			await this.#duringProtectedPaste(() => this.#attachPasteAsFile(content, lineCount));
-		} else if (this.#largePasteOpensMenu(lineCount)) {
+		} else if (this.#largePasteOpensMenu(content, lineCount)) {
 			await this.presentLargePasteMenu(content, lineCount);
 		} else {
 			this.ctx.composer.insertTextAttachment(content);
@@ -4074,6 +4082,7 @@ export class InputController {
 			source: createModelBrowserSource(this.ctx.settings, model => this.ctx.session.effectiveServiceTier(model)),
 			registry: this.ctx.session.modelRegistry,
 			scopedModels: () => this.ctx.session.scopedModels.map(s => s.model),
+			acp: this.ctx.session.acpModels,
 		};
 		const provider = createPromptActionAutocompleteProvider({
 			commands,

@@ -31,6 +31,19 @@ const HOST_PICK = "host:";
 const REMOTE_PICK = "remote:";
 
 /**
+ * The host route for `choice`. A chosen device that is not connected (a headset that is off) leaves
+ * its side on the system default; the setting itself stays, so the device is used again once it is back.
+ */
+export function hostLiveRoute(host: HostAudioDevices, choice: HostDeviceChoice): Extract<LiveRoute, { kind: "host" }> {
+	const { inputDevice, outputDevice } = choice;
+	return {
+		kind: "host",
+		...(host.inputs.some(device => device.id === inputDevice) ? { inputDevice } : {}),
+		...(host.outputs.some(device => device.id === outputDevice) ? { outputDevice } : {}),
+	};
+}
+
+/**
  * The route a call starts on: the remote viewer whose user last typed into the pane, else the host,
  * else (the host has no microphone) the only remote viewer there is.
  */
@@ -43,7 +56,7 @@ export function defaultLiveRoute(
 	if (active) return { kind: "remote", endpoint: active.id, label: active.label };
 	const only = remote.endpoints.length === 1 ? remote.endpoints[0] : undefined;
 	if (host.inputs.length === 0 && only) return { kind: "remote", endpoint: only.id, label: only.label };
-	return { kind: "host", ...choice };
+	return hostLiveRoute(host, choice);
 }
 
 /** A one-line description of `route` for logs, the session record and the live bar. */
@@ -108,15 +121,17 @@ export function liveRouteChange(
 	const devices = kind === "input" ? host.inputs : host.outputs;
 	const setting = kind === "input" ? choice.inputDevice : choice.outputDevice;
 	const device = effectiveDevice(setting, devices) === picked ? undefined : picked;
-	const next: HostDeviceChoice =
-		kind === "input" ? { ...choice, inputDevice: device ?? setting } : { ...choice, outputDevice: device ?? setting };
+	const next = hostLiveRoute(
+		host,
+		kind === "input" ? { ...choice, inputDevice: device ?? setting } : { ...choice, outputDevice: device ?? setting },
+	);
 	const unchanged =
 		current?.kind === "host" &&
 		effectiveDevice(current.inputDevice, host.inputs) === effectiveDevice(next.inputDevice, host.inputs) &&
 		effectiveDevice(current.outputDevice, host.outputs) === effectiveDevice(next.outputDevice, host.outputs);
 	if (unchanged && device === undefined) return undefined;
 	return {
-		...(unchanged ? {} : { route: { kind: "host", ...next } }),
+		...(unchanged ? {} : { route: next }),
 		...(device === undefined ? {} : { device }),
 	};
 }

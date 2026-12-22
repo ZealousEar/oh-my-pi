@@ -1,7 +1,12 @@
 import { discoverRelayEndpoints } from "../../src/tools/browser/relay/discovery";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { createBrowserPrelude, resolveBrowserKind, resolveRelayKind } from "@oh-my-pi/pi-coding-agent/tools/browser";
+import {
+	createBrowserPrelude,
+	RELAY_DISABLED_MESSAGE,
+	resolveBrowserKind,
+	resolveRelayKind,
+} from "@oh-my-pi/pi-coding-agent/tools/browser";
 import { acquireBrowser, type BrowserKindTag, releaseBrowser } from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
 import type { RelayKind } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/kind";
 import { DISCARDED_TABS_PROTOCOL_VERSION } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/protocol";
@@ -86,7 +91,9 @@ describe("Windows relay acquisition", () => {
 			await expect(acquireBrowser({ ...kind, windowsInstance: crypto.randomUUID() }, opts)).rejects.toThrow(
 				/verified Windows relay did not answer/,
 			);
-			expect(requests).toEqual(["GET /json/version", "GET /cdp", "GET /json/version"]);
+			// Identity is verified twice before CDP (the readiness wait, then the generation/protocol probe); the
+			// mismatched second acquire stops at its first answer and no request restarts the relay.
+			expect(requests).toEqual(["GET /json/version", "GET /json/version", "GET /cdp", "GET /json/version"]);
 		} finally {
 			await releaseBrowser(handle, { kill: false });
 		}
@@ -119,7 +126,6 @@ describe("browser prelude relay guidance", () => {
 		for (const [settings, env] of [
 			[{ "browser.relay": true }, undefined],
 			[{ "browser.relay": false }, undefined],
-			[{ "browser.relay": true }, "0"],
 			[{ "browser.relay": false }, "1"],
 		] as const) {
 			if (env === undefined) delete process.env.PI_BROWSER_RELAY;
@@ -127,7 +133,7 @@ describe("browser prelude relay guidance", () => {
 			const session = sessionWith(settings);
 			const onRelay = (await resolveBrowserKind({ action: "open" }, session)).kind === "relay";
 			const guidance = createBrowserPrelude(session).guidance;
-			expect(guidance?.includes('`app: "auto"` for a throwaway managed browser') ?? false).toBe(onRelay);
+			expect(guidance?.includes('`app: "auto"` for omp\'s managed agent browser') ?? false).toBe(onRelay);
 		}
 	});
 
@@ -222,9 +228,10 @@ describe("resolveBrowserKind in a subagent", () => {
 		expect((await resolveBrowserKind({ action: "open", app: "relay" }, session, pane)).kind).toBe("relay");
 		expect((await resolveBrowserKind({ action: "open", app: "tern" }, session, pane)).kind).toBe("tern");
 		expect((await resolveBrowserKind({ action: "open", target: "docs" }, session, pane)).kind).toBe("tern");
-		expect(
-			(await resolveBrowserKind({ action: "open", app: "relay" }, session, { ...pane, PI_BROWSER_RELAY: "0" })).kind,
-		).toBe("headless");
+		// The fork fails closed: a killed relay never re-points an explicit relay open at another profile.
+		await expect(
+			resolveBrowserKind({ action: "open", app: "relay" }, session, { ...pane, PI_BROWSER_RELAY: "0" }),
+		).rejects.toThrow(RELAY_DISABLED_MESSAGE);
 	});
 
 	it("gets no relay guidance, since its open without app stays out of the user's Chrome", () => {

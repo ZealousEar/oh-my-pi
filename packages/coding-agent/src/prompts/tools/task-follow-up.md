@@ -9,7 +9,7 @@
 {{agentId}} ran isolated and cannot be resumed or messaged — transcript at history://{{agentId}}
 {% else %}
 {% if resumable %}
-{{agentId}} is now idle — {% if ircEnabled %}message it via `write agent://{{agentId}}` to follow up; {% endif %}transcript at history://{{agentId}}
+{{agentId}} is now idle — {% if ircEnabled %}message it via `write agent://{{agentId}}` to follow up; {% endif %}{% if transcriptAvailable %}transcript at history://{{agentId}}{% else %}transcript unavailable{% endif %}
 {% else %}
 {{agentId}} stopped and cannot be messaged — {% if transcriptAvailable %}transcript at history://{{agentId}}{% else %}transcript unavailable{% endif %}
 {% endif %}

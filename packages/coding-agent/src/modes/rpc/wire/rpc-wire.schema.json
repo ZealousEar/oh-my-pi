@@ -4215,6 +4215,7 @@
 				"shake",
 				"spotlight",
 				"smolscan",
+				"semantic-shake",
 				"snapcompact"
 			],
 			"type": "string"

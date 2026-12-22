@@ -189,9 +189,11 @@ describe("copy selector", () => {
 		const quote = "quoted first line\nquoted second line";
 		const entries = bashTurn([text(`${ASSISTANT_TEXT}\n> ${quote.replace("\n", "\n> ")}`)]);
 		const [, assistant, toolResult] = entries;
-		const { picks, sources } = pickWith(entries, ["right", ...Array(4).fill(["enter", "down"]).flat(), "enter"]);
+		const { picks, sources } = pickWith(entries, ["right", ...Array(6).fill(["enter", "down"]).flat(), "enter"]);
 		const blocks = [
+			{ content: "Here is the fix:", label: "paragraph", entry: assistant, kind: "text" },
 			{ content: CODE, label: "ts code", entry: assistant, language: "ts", kind: "code" },
+			{ content: `Done. See [the PR](${LINK}).`, label: "paragraph", entry: assistant, kind: "text" },
 			{ content: quote, label: "quote", entry: assistant, kind: "quote" },
 			{ content: LINK, label: LINK_LABEL, entry: assistant, href: LINK },
 			{ content: "bun test", label: "bash command", entry: assistant, language: "bash", kind: "command" },
@@ -200,6 +202,22 @@ describe("copy selector", () => {
 		expect(picks).toEqual(blocks.map(({ content, label }) => ({ content, label })));
 		const received: unknown[] = sources;
 		expect(received).toEqual(blocks.map(block => ({ entry: block.entry, block })));
+	});
+
+	it("splits a prose-only reply into paragraph and top-level list item blocks", () => {
+		const prose = "Changes:\n\n- **First** item\n  - nested detail\n- Second item\n\nClosing line.";
+		const { picks } = pickWith(turn("list it", [text(prose)], []), [
+			"right",
+			...Array(4).fill(["enter", "down"]).flat(),
+		]);
+
+		// A nested item stays inside its parent; the marker is not copied.
+		expect(picks).toEqual([
+			{ content: "Changes:", label: "paragraph" },
+			{ content: "**First** item\n  - nested detail", label: "list item" },
+			{ content: "Second item", label: "list item" },
+			{ content: "Closing line.", label: "paragraph" },
+		]);
 	});
 
 	it("folds grouped reads into the assistant turn so Enter copies the yield", () => {
@@ -232,11 +250,13 @@ describe("copy selector", () => {
 	});
 
 	it("lists the turn's links as blocks after code; Enter copies the URL, o opens it", () => {
-		// Blocks: ts code, link, bash command, bash result; o on a non-link block is ignored.
-		const { picks, opens } = pickWith(bashTurn(), ["right", "down", "enter", "o", "down", "o"], { open: true });
+		// Blocks: two paragraphs around the ts code, then link, bash command, bash result; o on a non-link block is ignored.
+		const { picks, opens } = pickWith(bashTurn(), ["right", "down", "down", "down", "enter", "o", "down", "o"], {
+			open: true,
+		});
 		expect(picks).toEqual([{ content: LINK, label: LINK_LABEL }]);
 		expect(opens).toEqual([{ content: LINK, label: LINK_LABEL }]);
-		expect(pickWith(bashTurn(), ["right", "down", "o"]).picks).toEqual([]);
+		expect(pickWith(bashTurn(), ["right", "down", "down", "down", "o"]).picks).toEqual([]);
 	});
 
 	it("Esc ascends from the block view before it cancels the picker", () => {

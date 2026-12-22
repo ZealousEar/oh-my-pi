@@ -24,6 +24,7 @@ import { formatLoginIdentity, loginFollowUps } from "../../cli/oauth-terminal";
 import {
 	acquireModelRoleMutation,
 	applyModelPreset,
+	deleteModelPreset,
 	editSessionModelRole,
 	formatModelPresetSwitch,
 	roleModelCandidates,
@@ -1480,7 +1481,7 @@ export class SelectorController {
 					this.ctx.showError(error instanceof Error ? error.message : String(error));
 				}
 			},
-			onSwitchPreset: async name => {
+			onApplyPreset: async name => {
 				try {
 					const result = await applyModelPreset(this.ctx.settings, this.ctx.session, name);
 					const message = formatModelPresetSwitch(name, result);
@@ -1488,13 +1489,30 @@ export class SelectorController {
 						this.ctx.statusLine.refresh();
 						this.ctx.updateEditorBorderColor();
 						this.ctx.showStatus(message, feedback.state);
-					} else {
-						this.ctx.showWarning(message);
+						return { applied: true };
+					}
+					this.ctx.showWarning(message);
+					return { applied: false, error: message };
+				} catch (error) {
+					const message = error instanceof Error ? error.message : String(error);
+					this.ctx.showError(message);
+					return { applied: false, error: message };
+				} finally {
+					hub?.refreshAfterExternalMutation();
+				}
+			},
+			onDeletePreset: name => {
+				try {
+					const result = deleteModelPreset(this.ctx.settings, name);
+					if (result === "deleted") {
+						this.ctx.showStatus(`Preset "${name}" deleted`);
+					} else if (result === "project") {
+						this.ctx.showWarning(
+							`Preset "${name}" removed from global settings; a project or --config definition still applies`,
+						);
 					}
 				} catch (error) {
 					this.ctx.showError(error instanceof Error ? error.message : String(error));
-				} finally {
-					hub?.refreshAfterExternalMutation();
 				}
 			},
 			onCancel: () => done(),

@@ -1,12 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { freezeTabsForOwner } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools/index";
+import { grantBrowserFixtureScope, loopbackOrigins } from "./browser-scope";
 import { chromiumAvailable } from "./chromium-probe";
 import { browserInvoker, browserValue, cleanUpBrowser, managedChromiumSession } from "../helpers/ucodingagen7";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
 const OWNER_ID = "browser-emulation-test-owner";
-const session: ToolSession = managedChromiumSession(process.cwd(), { getEvalKernelOwnerId: () => OWNER_ID });
+const session: ToolSession = grantBrowserFixtureScope(
+	managedChromiumSession(process.cwd(), { getEvalKernelOwnerId: () => OWNER_ID }),
+);
 const invoke = browserInvoker(session, "browser-emulation");
 let server: Bun.Server<undefined>;
 let pageUrl = "";
@@ -47,6 +50,7 @@ beforeAll(() => {
 		},
 	});
 	pageUrl = `http://127.0.0.1:${server.port}/`;
+	grantBrowserFixtureScope(session, loopbackOrigins(server.port));
 });
 
 afterAll(async () => {

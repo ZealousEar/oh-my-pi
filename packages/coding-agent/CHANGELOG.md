@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+### Added
+
+- Under the `ompd` channel, the startup "Update Available" banner compares the fork's base version against the newest upstream release and says to run `ompd update` (the stock banner asked the build service for a patch, which never fires for a pinned fork build).
+- Added ElevenLabs speech: `elevenlabs/eleven_multilingual_v2` and `elevenlabs/eleven_flash_v2_5` serve the speech role for the `tts` tool and read-aloud (`speech.enabled` with `speech.cloud`), with the voice set by `speech.elevenlabsVoice`; authenticate with `/login elevenlabs` or `ELEVENLABS_API_KEY`
+
+### Changed
+
+- Prompts inserted from Herdr's snippet bank become a chip right away, without the large-paste menu.
+- `commit` (eval) now prints a `LOCAL ONLY: N commits … not on <upstream>` or `PUSHED` status line after every commit and returns it under `remote`, so a commit is never mistaken for one that reached the remote; it still never pushes.
+
+### Fixed
+
+- `/live` uses the system default when the saved microphone or speaker isn't connected, instead of failing to start. The saved device is used again once it reconnects.
+- Bash output pruning no longer shortens results read by programs through Eval or shell commands, so those programs receive the full output.
+- Resume hints (exit, `[Recovery]`, fork notice) under a channel launcher now print `ompd --resume <id>` (or `ompdev …`) instead of `omp --profile <name> --resume <id>`, which the launchers refuse
+- Ask forms: a long answer typed into "Other" or a one-line text field now wraps onto more rows while you type instead of running off the right edge
+- `/copy`: → now steps into a prose reply's paragraphs and list items as copyable blocks, so a turn without code, quotes or links is no longer a dead end
+- WebMCP helpers work in the managed agent browser again on the current Chrome Stable build, which exposes `document.modelContext` only with Chrome's `WebMCP` feature enabled
+- Added the `disabledModels` setting: `provider/modelId` globs hide individual models everywhere, with `!` entries as exceptions
+- The managed agent browser now runs the current Chrome for Testing Stable build (pin one with `PUPPETEER_CHROME_VERSION`) and keeps Chromium's sandbox on macOS and Windows, instead of an outdated Chromium with the sandbox disabled
+
 ## [19.8.9] - 2026-12-22
 
 ### Added
@@ -273,6 +294,15 @@
 ### Removed
 
 - Removed the Factory Droid provider (`factory-droid`), its `/login factory-droid` sign-in, and its credit-rate badges from the model picker ([#23382](https://github.com/can1357/oh-my-pi/pull/23382) by [@Xytronix](https://github.com/Xytronix)).
+### Added
+
+- External ACP subagents (agents with an `acp` block) now stay alive after their turn: message one with `write agent://<id>` to run a follow-up on the same session, with the answer delivered as a new task result. Idle limits, kill, and runtime limits apply as for native subagents.
+- External ACP subagents can run with `isolated: true`: they work in their own copy of the repository and their changes are merged back like a native subagent's. An isolated run takes one turn and gets no omp tools.
+- External ACP subagents now keep a live transcript: follow one in the Agent Hub or at `history://<id>` while it works, like a native subagent.
+
+### Fixed
+
+- External ACP subagents are no longer listed as read-only when the omp tools lent to them are; the task tool now says they bring their own tools.
 
 ## [19.8.2] - 2026-12-18
 
@@ -864,6 +894,11 @@
 - `omp size-bench` gives models that reason despite disabled reasoning enough room to answer and marks truncated non-answers as unscored.
 - Anthropic remote compaction preserves retained tool results in summaries when an extension adds messages through a `context` hook ([#22308](https://github.com/can1357/oh-my-pi/issues/22308)).
 - `edit.autoRepair` no longer overwrites concurrent saves. Auto-repair and magic edits also omit prompt and reply contents from `model_usage.completion` entries ([#22270](https://github.com/can1357/oh-my-pi/pull/22270) by [@asuffield](https://github.com/asuffield)).
+### Added
+
+- Agent definitions accept an `acp:` block (`command`, `args`, `config`, `env`) that runs the subagent as an external Agent Client Protocol agent, such as Google Antigravity's `agy acp`, in its own harness with its own model and login; the omp tools named in `tools` are lent to it over a loopback MCP server.
+- The `^` model-mention menu lists the models of each external ACP agent as `<agent>/<model>` rows (e.g. `^agy/gemini-4-carbon:high`), spawning that agent with the picked model and effort; `acp.prompts` adds a per-model prompt to the agent's body.
+- `acp.blockedEfforts` lists `{ model, effort }` pairs an external ACP agent must not run: they are hidden from `^` effort suggestions, and a hand-typed or restored tag, an `acp.config` entry, or the agent's default that lands on one fails before the prompt is sent.
 
 ## [19.4.9] - 2026-12-08
 

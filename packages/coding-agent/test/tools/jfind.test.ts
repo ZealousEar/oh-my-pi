@@ -393,17 +393,21 @@ describe("jfind cascade", () => {
 
 		const result = await search(single);
 		expect(result.isError).toBe(true);
-		expect(result.details?.coverage).toBe("unavailable");
-		expect(result.details?.stats.failed).toBe(result.details?.stats.requests);
+		const details = result.details;
+		if (details?.mode !== "cascade") throw new Error("expected cascade details");
+		expect(details.coverage).toBe("unavailable");
+		expect(details.stats.failed).toBe(details.stats.requests);
 		const text = firstText(result);
 		expect(text).toStartWith('find unavailable for "token refresh"');
 		expect(text).not.toContain("no hits");
-		expect(result.details?.lexicalFallback).toEqual([{ rel: "auth.ts", line: 1, snippet: source }]);
+		expect(details.lexicalFallback).toEqual([{ rel: "auth.ts", line: 1, snippet: source }]);
 		expect(text).toContain("unranked literal keyword matches (not semantically judged):");
 		expect(text).toContain(`auth.ts:1  ${source}`);
 
 		// 51 matching lines across two files fill the 20-row cap, and both files contribute.
-		const fallback = (await search(crowded)).details?.lexicalFallback ?? [];
+		const crowdedDetails = (await search(crowded)).details;
+		if (crowdedDetails?.mode !== "cascade") throw new Error("expected cascade details");
+		const fallback = crowdedDetails.lexicalFallback ?? [];
 		expect(fallback).toHaveLength(20);
 		expect(new Set(fallback.map(match => match.rel))).toEqual(new Set(["dense.ts", "sparse.ts"]));
 	});
@@ -738,16 +742,18 @@ describe("jfind cascade", () => {
 			return result;
 		});
 		const result = await findTool(dir).execute("x", { query: "token refresh", grep_keywords: [] });
-		expect(result.details?.hits.map(hit => hit.rel)).toEqual(["a.ts"]);
-		expect(result.details?.coverage).toBe("partial");
-		expect(result.details?.timeout).toEqual({ verified: 1, passages: 3 });
+		const details = result.details;
+		if (details?.mode !== "cascade") throw new Error("expected cascade details");
+		expect(details.hits.map(hit => hit.rel)).toEqual(["a.ts"]);
+		expect(details.coverage).toBe("partial");
+		expect(details.timeout).toEqual({ verified: 1, passages: 3 });
 		const text = firstText(result);
 		expect(text).toContain("1 of 3 passages verified");
 		expect(text).toContain("Narrow `path`");
-		const stats = structuredClone(result.details?.stats);
+		const stats = structuredClone(details.stats);
 		late.resolve();
 		await macrotask();
-		expect(result.details?.stats).toEqual(stats);
+		expect(details.stats).toEqual(stats);
 	});
 
 	it("names the interrupted phase and returns literal matches when find's deadline fires before anything is verified", async () => {
@@ -761,8 +767,10 @@ describe("jfind cascade", () => {
 			query: "token refresh",
 			grep_keywords: [],
 		});
-		expect(result.details?.timeout).toEqual({ verified: 0, passages: 0 });
-		expect(result.details?.lexicalFallback).toEqual([
+		const details = result.details;
+		if (details?.mode !== "cascade") throw new Error("expected cascade details");
+		expect(details.timeout).toEqual({ verified: 0, passages: 0 });
+		expect(details.lexicalFallback).toEqual([
 			{ rel: "a.ts", line: 1, snippet: "export function refreshToken() { return 1; }" },
 		]);
 		const text = firstText(result);
@@ -794,9 +802,11 @@ describe("jfind cascade", () => {
 			query: "token refresh",
 			grep_keywords: [],
 		});
-		expect(result.details?.coverage).toBe("partial");
-		expect(result.details?.stats).toMatchObject({ requests: 1, failed: 0, expired: 1 });
-		expect(result.details?.timeout).toEqual({ verified: 0, passages: 1 });
+		const details = result.details;
+		if (details?.mode !== "cascade") throw new Error("expected cascade details");
+		expect(details.coverage).toBe("partial");
+		expect(details.stats).toMatchObject({ requests: 1, failed: 0, expired: 1 });
+		expect(details.timeout).toEqual({ verified: 0, passages: 1 });
 		const text = firstText(result);
 		expect(text).toContain("before any passage was verified (the judge answered no request in time)");
 		expect(text).not.toContain("judge requests failed");

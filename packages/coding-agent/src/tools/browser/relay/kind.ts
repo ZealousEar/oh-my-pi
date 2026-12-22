@@ -5,15 +5,22 @@
  * `omp browser-relay install`). The relay impersonates Chrome's CDP discovery
  * endpoint, so beyond kind resolution the entire connected-browser machinery
  * (registry, tab supervisor, tab workers) applies unchanged.
+ *
+ * The launcher layer adds `OMP_BROWSER_RELAY_REQUIRE_PROTOCOL=<int>` so every omp channel agrees on one relay
+ * release: a relay whose protocol is lower is refused (stock/legacy relays are protocol 1). A malformed value fails
+ * closed at kind resolution.
  */
-import { discoverRelayEndpoints } from "./discovery";
 import { parseFlag } from "@oh-my-pi/pi-utils";
+import { ToolError } from "../../tool-errors";
+import { discoverRelayEndpoints } from "./discovery";
 
 /** Browser kind selecting the omp browser relay. */
 export interface RelayKind {
 	kind: "relay";
 	cdpUrl: string;
 	windowsInstance?: string;
+	/** Refuse relays speaking a lower protocol (`OMP_BROWSER_RELAY_REQUIRE_PROTOCOL`). */
+	requireProtocol?: number;
 }
 
 /** Whether `cdpUrl` names this machine; a browser behind any other endpoint may be on another OS. */
@@ -35,6 +42,8 @@ export function isRelayOnly(env: Record<string, string | undefined> = process.en
 	return env.PI_BROWSER_RELAY?.trim().toLowerCase() === "only";
 }
 
+export const RELAY_REQUIRE_PROTOCOL_ENV = "OMP_BROWSER_RELAY_REQUIRE_PROTOCOL";
+
 export interface ResolveRelayKindOptions {
 	/** `browser.relay` setting; `PI_BROWSER_RELAY=0|1|only` overrides it. */
 	settingEnabled?: boolean;
@@ -42,10 +51,22 @@ export interface ResolveRelayKindOptions {
 	url?: string;
 }
 
+function parseRequireProtocol(raw: string | undefined): number | undefined {
+	if (raw === undefined) return undefined;
+	const value = raw.trim();
+	if (!/^\d+$/.test(value) || Number(value) < 1) {
+		throw new ToolError(
+			`${RELAY_REQUIRE_PROTOCOL_ENV} must be a positive integer relay protocol version (got ${JSON.stringify(raw)}).`,
+		);
+	}
+	return Number(value);
+}
+
 /**
  * Select the relay without probing the filesystem, or return null when disabled.
  * Mirrors `resolveCmuxKind`: the setting opts in, the env var is the final
- * override in both directions.
+ * override in both directions. Throws a {@link ToolError} for malformed
+ * pinning env vars (fail closed rather than silently unpinned).
  */
 export function selectRelayKind(
 	options?: ResolveRelayKindOptions | null,
@@ -54,7 +75,10 @@ export function selectRelayKind(
 	if (!isRelayOnly(env) && !parseFlag(env.PI_BROWSER_RELAY, options?.settingEnabled ?? false)) {
 		return null;
 	}
-	return { kind: "relay", cdpUrl: options?.url?.trim() ?? "" };
+	const kind: RelayKind = { kind: "relay", cdpUrl: options?.url?.trim() ?? "" };
+	const requireProtocol = parseRequireProtocol(env[RELAY_REQUIRE_PROTOCOL_ENV]);
+	if (requireProtocol !== undefined) kind.requireProtocol = requireProtocol;
+	return kind;
 }
 
 /** Resolve a selected relay's endpoint when it is needed for a browser operation. */

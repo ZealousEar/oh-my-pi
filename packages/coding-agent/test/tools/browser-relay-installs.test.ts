@@ -51,7 +51,7 @@ const install = (folder: string) => installRelayExtension(home.join(folder), { r
 
 async function startRelay() {
 	const port = await findFreeCdpPort();
-	relay = startRelayServer({ port, group: false, installRegistryFile: registryFile });
+	relay = startRelayServer({ port, bindingPath: null, group: false, installRegistryFile: registryFile });
 	return { port };
 }
 

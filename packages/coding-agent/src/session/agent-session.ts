@@ -369,6 +369,8 @@ import { endsRunOnYield, yieldItem } from "../task/yield-sections";
 import type { AgentDefinition } from "../task/types";
 import type { AgentOutputManager } from "../task/output-manager";
 import { spawnRootSessionId } from "../task/root-session";
+import { AcpModelCatalog } from "../task/acp/catalog";
+import { discoverAgents } from "../task/discovery";
 import type { ModelMention } from "./model-mention-syntax";
 import { ModelMentionRegistry, type ResolvedModelMention, referencedModelAgents } from "./model-mentions";
 import { parseCommandArgs } from "../utils/command-args";
@@ -450,8 +452,11 @@ import {
 	ASYNC_INLINE_RESULT_MAX_CHARS,
 	ASYNC_PREVIEW_MAX_CHARS,
 	ASYNC_PREVIEW_TAIL_CHARS,
+	ASYNC_NOTICE_MESSAGE_TYPE,
 	ASYNC_RESULT_MESSAGE_TYPE,
+	type AsyncNoticeEntry,
 	type AsyncResultEntry,
+	buildAsyncNoticeBatchMessage,
 	buildAsyncResultBatchMessage,
 	buildTanResultMessages,
 } from "./async-job-delivery";
@@ -806,6 +811,7 @@ import {
 } from "../utils/title-settings";
 import {
 	cfgArchiveEnabled,
+	cfgAsyncNoProgressWarnMs,
 	cfgCommitEnabled,
 	cfgComputerEnabled,
 	cfgRatchetEnabled,
@@ -1547,6 +1553,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	readonly #leftoverProcesses: LeftoverProcessTracker;
 	readonly #autoParallel: AutoParallelCoordinator;
 	readonly #modelMentions: ModelMentionRegistry;
+	/** Models that external ACP agents offer for `^` mentions; never session models. */
+	readonly acpModels: AcpModelCatalog;
 	readonly #atomRefs = new SessionAtomRefs();
 	#workPoolYieldItems: readonly WorkPoolYieldItem[] = [];
 	/** Serialized tail of pooled-turn yield contract transitions; never rejects. */
@@ -1594,6 +1602,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	readonly #asyncJobManager: AsyncJobManagerApi | undefined;
 	/** Clears this session's owner delivery sink registration; set when a manager + agent id exist. */
 	#unregisterAsyncDeliverySink: (() => void) | undefined;
+	/** Clears this session's owner notice sink registration (no-progress warnings); set with the delivery sink. */
+	#unregisterAsyncNoticeSink: (() => void) | undefined;
 	/**
 	 * Async-delivery generation, bumped on every session transition that evicts
 	 * this owner's jobs (see {@link AgentSession.#cancelOwnAsyncJobs}). Stamped
@@ -3023,11 +3033,16 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 					telemetry: this.agent.telemetry,
 				}),
 		});
+		this.acpModels = new AcpModelCatalog({
+			agents: async () =>
+				(await discoverAgents(this.sessionManager.getCwd(), undefined, this.effectiveExtensionRoots)).agents,
+		});
 		this.#modelMentions = new ModelMentionRegistry({
 			sessionManager: this.sessionManager,
 			modelRegistry: this.#modelRegistry,
 			scopedModels: () => this.scopedModels.map(s => s.model),
 			inheritedAgents: config.inheritedSessionAgents,
+			acpModels: this.acpModels,
 		});
 		this.#ownedAsyncJobManager = config.ownedAsyncJobManager;
 		this.#asyncJobManager = config.asyncJobManager ?? config.ownedAsyncJobManager;
@@ -3375,6 +3390,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			this.yieldQueue.hasDeliverable(LAUNCH_COMPLETION_MESSAGE_TYPE) ||
 			this.yieldQueue.hasDeliverable(ASYNC_NOTIFY_MESSAGE_TYPE) ||
 			this.yieldQueue.hasDeliverable(ASYNC_RESULT_MESSAGE_TYPE) ||
+			this.yieldQueue.hasDeliverable(ASYNC_NOTICE_MESSAGE_TYPE) ||
 			this.yieldQueue.hasDeliverable("passive-job-result") ||
 			this.yieldQueue.hasDeliverable("passive-job-notify");
 		// Passive asides (`deliverAs: "aside"`) also end an interruptible `wait`
@@ -3626,6 +3642,20 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			this.yieldQueue.register("passive-job-result", {
 				...dispatch,
 				skipIdleFlush: this.backgroundLifecycle === "externalHost",
+			});
+			// One-shot no-progress warnings ride the same queue: a non-interrupting
+			// aside at the next step boundary while streaming, an idle-flush turn
+			// otherwise. A notice whose job has since settled is dropped at flush.
+			this.#unregisterAsyncNoticeSink = manager.registerNoticeSink(
+				this.#agentId,
+				(jobId, text, job) => this.#deliverAsyncJobNotice(jobId, text, job),
+				{ noProgressWarnMs: Math.max(0, cfgAsyncNoProgressWarnMs.get(this.settings)) },
+			);
+			this.yieldQueue.register<AsyncNoticeEntry>(ASYNC_NOTICE_MESSAGE_TYPE, {
+				// Ask the manager: a subagent's job row is a snapshot of main's at notice time.
+				isStale: entry =>
+					entry.epoch !== this.#asyncDeliveryEpoch || manager.getJob(entry.jobId)?.status !== "running",
+				build: buildAsyncNoticeBatchMessage,
 			});
 		}
 		// Wake sources that change without a session event: a job settling (cancelled ones
@@ -4639,6 +4669,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		this.#waveClaims.clear();
 		this.yieldQueue.clear("async-result");
 		this.yieldQueue.clear(ASYNC_NOTIFY_MESSAGE_TYPE);
+		this.yieldQueue.clear(ASYNC_NOTICE_MESSAGE_TYPE);
 		this.yieldQueue.clear("passive-job-result");
 		this.yieldQueue.clear("passive-job-notify");
 	}
@@ -4705,6 +4736,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		return (
 			this.yieldQueue.hasDeliverable(ASYNC_RESULT_MESSAGE_TYPE) ||
 			this.yieldQueue.hasDeliverable(ASYNC_NOTIFY_MESSAGE_TYPE) ||
+			this.yieldQueue.hasDeliverable(ASYNC_NOTICE_MESSAGE_TYPE) ||
 			this.yieldQueue.hasDeliverable(LAUNCH_COMPLETION_MESSAGE_TYPE) ||
 			this.#irc.hasWakeable() ||
 			this.#ircWakesAwaitingCompaction > 0
@@ -4922,6 +4954,21 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				settled.resolve();
 			}
 		}
+	}
+
+	/**
+	 * Notice sink for running jobs owned by this agent (no-progress warning):
+	 * enqueue on the yield queue so delivery is non-interrupting while streaming
+	 * and wakes an idle session the same way an async-result does.
+	 */
+	#deliverAsyncJobNotice(jobId: string, text: string, job: AsyncJob): void {
+		if (this.#isDisposed) return;
+		this.yieldQueue.enqueue<AsyncNoticeEntry>(ASYNC_NOTICE_MESSAGE_TYPE, {
+			jobId,
+			text,
+			job,
+			epoch: this.#asyncDeliveryEpoch,
+		});
 	}
 
 	/**
@@ -8736,6 +8783,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// dead-letter rather than enqueue a follow-up into a disposing session.
 		this.#unregisterAsyncDeliverySink?.();
 		this.#unregisterAsyncDeliverySink = undefined;
+		this.#unregisterAsyncNoticeSink?.();
+		this.#unregisterAsyncNoticeSink = undefined;
 		const manager = this.#ownedAsyncJobManager;
 		// The shutdown reason is reserved for the top-level session that OWNS the
 		// manager — the genuine process/handled-shutdown path — so the task
@@ -11383,6 +11432,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		user: boolean,
 		options?: { deferMentions?: boolean; images?: readonly ImageContent[]; audios?: readonly AudioContent[] },
 	) {
+		// A typed `^agent/model` resolves only once the ACP agents in reach are known; this starts none.
+		if (user && (document !== undefined || text.includes("^"))) await this.acpModels.load();
 		const sessionId = this.sessionId;
 		let parts = user ? this.#parseUserAtoms(document ?? text) : flattenRichText(document ?? text);
 		if (user) parts = expandUnwrappedPastes(parts);

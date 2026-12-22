@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
+import * as natives from "@oh-my-pi/pi-natives";
 import { PowerAssertion } from "@oh-my-pi/pi-natives";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import type { ExtensionLiveStartOptions } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import { LiveSessionController, type LiveSessionControllerOptions } from "@oh-my-pi/pi-coding-agent/live/controller";
 import { LIVE_MODEL, type LiveServerEvent } from "@oh-my-pi/pi-coding-agent/live/protocol";
-import { cfgLiveModel, cfgLiveProvider } from "@oh-my-pi/pi-coding-agent/live/settings";
+import { cfgLiveModel, cfgLiveOutputDevice, cfgLiveProvider } from "@oh-my-pi/pi-coding-agent/live/settings";
 import * as liveTransport from "@oh-my-pi/pi-coding-agent/live/transport";
 import type { LiveTransportOptions } from "@oh-my-pi/pi-coding-agent/live/transport";
 import { LiveCommandController } from "@oh-my-pi/pi-coding-agent/modes/controllers/live-command-controller";
@@ -261,6 +262,22 @@ describe("LiveCommandController", () => {
 		expect(release).toHaveBeenCalledTimes(1);
 		await controller.stop();
 		expect(release).toHaveBeenCalledTimes(1);
+	});
+
+	it("says when a saved speaker is not connected and keeps the setting", async () => {
+		const { ctx } = createContext({ "live.outputDevice": "headset:output" });
+		const showStatus = vi.fn();
+		Object.assign(ctx, { showStatus });
+		vi.spyOn(natives, "listAudioDevices").mockReturnValue({
+			inputs: [{ id: "mic", name: "MacBook Microphone", isDefault: true }],
+			outputs: [{ id: "spk", name: "MacBook Speakers", isDefault: true }],
+		});
+		const { controller, created } = stubbed(ctx);
+		await controller.handleCommand();
+		created[0]!.callbacks.onRoute?.({ kind: "host" });
+		expect(showStatus.mock.calls).toEqual([["Saved speaker not connected; using MacBook Speakers"]]);
+		expect(cfgLiveOutputDevice.get(ctx.settings)).toBe("headset:output");
+		await controller.stop();
 	});
 
 	it("takes no sleep hold for a live call by default", async () => {

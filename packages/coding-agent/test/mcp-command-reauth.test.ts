@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import type { AuthStorage } from "@oh-my-pi/pi-ai";
 import * as oauthFlow from "@oh-my-pi/pi-coding-agent/mcp/oauth-flow";
 import type { MCPServerConfig } from "@oh-my-pi/pi-coding-agent/mcp/types";
@@ -78,6 +78,7 @@ function discoverAndExchange(metadata: object, routes: Record<string, Route> = {
 describe("/mcp auth commands", () => {
 	const env = useMcpTestEnv();
 	let authStorage: AuthStorage;
+	let originalSharedProfiles: string | undefined;
 
 	function createController(mcpManagerOverrides: McpManagerOverrides = {}) {
 		const prepareConfig = vi.fn(async (config: MCPServerConfig) => config);
@@ -94,7 +95,14 @@ describe("/mcp auth commands", () => {
 		expect(showError).not.toHaveBeenCalled();
 	}
 
+	afterEach(() => {
+		restoreEnvValue("OMP_SHARED_MCP_PROFILES", originalSharedProfiles);
+	});
+
 	beforeEach(async () => {
+		// Upstream profile-scoped bindings: a fork channel launcher's OMP_SHARED_MCP_PROFILES would switch to the shared namespace.
+		originalSharedProfiles = process.env.OMP_SHARED_MCP_PROFILES;
+		delete process.env.OMP_SHARED_MCP_PROFILES;
 		authStorage = freshAuthStorage();
 		await writeEnvServer();
 		rejectConnect();

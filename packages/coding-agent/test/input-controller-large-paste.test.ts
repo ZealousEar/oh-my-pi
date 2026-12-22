@@ -149,6 +149,29 @@ describe("InputController.handleLargePaste gate", () => {
 		expect(t.editor.text()).toBe("");
 	});
 
+	it.each([166, 2001])(
+		"stages a saved prompt of %p lines as a chip that submits its tag, with no menu or file",
+		async count => {
+			const t = createContext({ wired: true });
+			t.menu.mockResolvedValue();
+			const prompt = `<saved-prompt id="261222-f9fa" v="1" use="348b725139d3" title="Master">\n${lines(count - 2)}\n</saved-prompt>`;
+			t.paste(prompt);
+			await Promise.resolve();
+			expect(t.menu).not.toHaveBeenCalled();
+			expect(t.insertText).not.toHaveBeenCalled();
+			expect(t.editor.richText()).toEqual([{ type: "paste", n: 1, content: prompt }, " "]);
+		},
+	);
+
+	it("still opens the menu for a large paste that only mentions the tag", async () => {
+		const t = createContext({ wired: true });
+		t.menu.mockResolvedValue();
+		const payload = `see <saved-prompt id="261222-f9fa" v="1" use="348b725139d3">\n${lines(120)}`;
+		t.paste(payload);
+		await Promise.resolve();
+		expect(t.menu.mock.calls).toEqual([[payload, 121]]);
+	});
+
 	it("a remapped submit delivered with a large paste sends the pasted text instead of opening its menu", async () => {
 		const previous = getKeybindings();
 		const t = createContext({ threshold: 12, wired: true });

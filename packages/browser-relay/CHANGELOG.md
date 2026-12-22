@@ -68,6 +68,19 @@
 
 - Fixed starting a new chat showing "omp is working in another tab" for the chat you just left. The new chat now takes over the tab, and a tab already in use by another chat offers both "New chat here" and "Open chat".
 - Fixed the side panel repeating a running step's label in the working row below it.
+### Added
+
+- Added a relay profile binding (`~/.omp/browser-relay/binding.json`): once bound to one Chrome install (its `instanceId`), the relay serves only that install and closes any other with 4403; unbound relays accept installs but report `profile-unbound` until one is chosen
+- Added a per-tab marker for the tabs the relay creates, reported in tab snapshots, so omp can prove a tab is its own before a later session closes it as an orphan
+
+### Changed
+
+- Changed the extension to keep its tab group when the relay disconnects, so the next connection reuses it
+- Changed the extension to identify its tab group by the relay-created tabs in it instead of by title: a user's group with the same title is left alone, and a relay-created tab the user drags out of the omp group stays out across relay and extension restarts
+
+### Fixed
+
+- Fixed the extension saying hello with an instance id Chrome storage did not retain: the id is stored and read back first, and on failure the hello is withheld, the badge shows `!`, and it retries after 60s
 
 ## [19.2.0] - 2026-11-25
 

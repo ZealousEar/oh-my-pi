@@ -2,8 +2,8 @@ import type { AgentDefinition } from "./types";
 
 // Built-in tools whose approval tier is "read" (see tool classes' `approval`).
 // An agent is read-only iff its declared tools are a non-empty subset of this set.
-// Fail-safe: any unknown tool makes the agent not read-only.
-//
+// Fail-safe: any unknown tool makes the agent not read-only, and so does an
+// external ACP agent, whose `tools` name only what omp lends it on top of its own.
 export const READ_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
 	"read",
 	"wait",
@@ -24,5 +24,5 @@ export const READ_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 export function isReadOnlyAgent(agent: AgentDefinition): boolean {
-	return !!agent.tools?.length && agent.tools.every(tool => READ_ONLY_TOOL_NAMES.has(tool));
+	return !agent.acp && !!agent.tools?.length && agent.tools.every(tool => READ_ONLY_TOOL_NAMES.has(tool));
 }

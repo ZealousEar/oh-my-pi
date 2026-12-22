@@ -7,11 +7,21 @@
  * without creating circular dependencies.
  */
 
+import type { ReductionReceipt } from "../../reduction/receipt";
+
 /** Persisted sparse shake journal discriminator shared by replay and display. */
 export const SHAKE_DELTA_TYPE = "shake-delta-v1";
 
 /** Every selectable compaction method across `compaction.methodOrder`, `compaction.idleMethodOrder`, and `/compact <mode>`. */
-export type CompactionMethod = "remote" | "snapcompact" | "handoff" | "soft" | "spotlight" | "shake" | "smolscan";
+export type CompactionMethod =
+	| "remote"
+	| "snapcompact"
+	| "handoff"
+	| "soft"
+	| "spotlight"
+	| "shake"
+	| "semantic-shake"
+	| "smolscan";
 
 /** Subcommand selecting a one-off compaction mode for manual `/compact`. */
 export type CompactMode = CompactionMethod;
@@ -25,6 +35,7 @@ export type AutoCompactionAction =
 	| "remote"
 	| "handoff"
 	| "shake"
+	| "semantic-shake"
 	| "spotlight"
 	| "smolscan"
 	| "snapcompact";
@@ -100,8 +111,41 @@ export interface PendingColdCompaction {
 	readonly thresholdTokens: number;
 }
 
-/** Mode selector for `AgentSession.shake`. */
-export type ShakeMode = "elide" | "images" | "thinking";
+/**
+ * Mode selector for `AgentSession.shake`. `elide` is the explicit mechanical
+ * reduction: every eligible region goes behind a recoverable placeholder.
+ * `semantic` elides only the tool results a bounded judgment, given the task
+ * context, says are consumed; results that are protected evidence (errors,
+ * diagnostics, verification receipts), duplicates of kept results, uncertain,
+ * or that the judge could not be asked about (egress off, judge unavailable,
+ * budget spent, oversized, no task context) all stay exactly as they are.
+ */
+export type ShakeMode = "elide" | "images" | "thinking" | "semantic";
+
+/** How the semantic selection of one shake run was decided. */
+export interface ShakeSelectionSummary {
+	/** Eligible tool results considered. */
+	candidates: number;
+	/** Kept because the judge said the task still needs them (keep ≥ 0.5). */
+	keptByJudge: number;
+	/** Kept because the judge's answer was uncertain (keeping is the safe direction). */
+	keptUncertain: number;
+	/** Kept because their contents were identical to an already-kept result. */
+	keptDuplicate: number;
+	/** Kept without a judgment: errors, diagnostics, and verification receipts are protected in code. */
+	keptProtected: number;
+	/** Kept because no judgment could be obtained (egress off, judge unavailable, budget spent, oversized, no task context). */
+	keptUnjudged: number;
+	/** Elided to a recoverable placeholder because the judge said the task no longer needs them. */
+	elided: number;
+	/** Judgment calls made, and the wall clock they took. */
+	calls: number;
+	durationMs: number;
+	/** `native`/`synthetic` distribution of the answering judge, when one answered. */
+	distribution?: "native" | "synthetic";
+	/** Why no judgment ran, when none did. */
+	skipped?: string;
+}
 
 /** Outcome of an `AgentSession.shake` (or Spotlight/Shake compaction) run. */
 export interface ShakeResult {
@@ -138,6 +182,10 @@ export interface ShakeResult {
 	spotlightCostUsd?: number;
 	/** Cause code when Spotlight was requested but could not rank (`no_credential`, `waitlisted`, `forbidden`, `policy`, …). */
 	spotlightFallbackCause?: string;
+	/** Selection receipt (semantic mode only). */
+	selection?: ShakeSelectionSummary;
+	/** One receipt per judged candidate region, kept and elided alike (semantic mode only). */
+	receipts?: ReductionReceipt[];
 }
 
 /** Total count of elided/compacted/dropped regions reported by a {@link ShakeResult}. */
@@ -195,9 +243,30 @@ export function formatShakeSummary(result: ShakeResult, doneLabel?: string): str
 	if (thinking > 0) {
 		parts.push(`${thinking} thinking block${thinking === 1 ? "" : "s"}`);
 	}
-	if (parts.length === 0) return "Nothing to shake.";
+	const selection = result.selection;
+	const selectionNote = selection ? ` [semantic: ${describeShakeSelection(selection)}]` : "";
+	if (parts.length === 0) return `Nothing to shake.${selectionNote}`;
 	const compacted = (result.toolResultsCompacted ?? 0) + (result.blocksCompacted ?? 0) + (result.proseCompacted ?? 0);
 	const detail = compacted > 0 ? ` (${compacted} compacted)` : "";
 	const prefix = doneLabel ? `${doneLabel}:` : result.usedSpotlight ? "Spotlight-compacted" : "Shook";
-	return `${prefix} ${parts.join(" + ")}${detail} (~${result.tokensFreed} tokens freed).`;
+	return `${prefix} ${parts.join(" + ")}${detail} (~${result.tokensFreed} tokens freed).${selectionNote}`;
+}
+
+/** Operator-facing measurement of one selection: `kept X of Y (…), elided N, C calls, T ms, <distribution|skip reason>`. */
+export function describeShakeSelection(selection: ShakeSelectionSummary): string {
+	const kept =
+		selection.keptByJudge +
+		selection.keptUncertain +
+		selection.keptDuplicate +
+		selection.keptProtected +
+		selection.keptUnjudged;
+	const bases: string[] = [];
+	if (selection.keptByJudge) bases.push(`${selection.keptByJudge} needed`);
+	if (selection.keptUncertain) bases.push(`${selection.keptUncertain} uncertain`);
+	if (selection.keptDuplicate) bases.push(`${selection.keptDuplicate} duplicate`);
+	if (selection.keptProtected) bases.push(`${selection.keptProtected} protected`);
+	if (selection.keptUnjudged) bases.push(`${selection.keptUnjudged} unjudged`);
+	const detail = bases.length ? ` (${bases.join(", ")})` : "";
+	const tail = selection.skipped ?? selection.distribution ?? "no judgment";
+	return `kept ${kept} of ${selection.candidates}${detail}, elided ${selection.elided}, ${selection.calls} call${selection.calls === 1 ? "" : "s"}, ${selection.durationMs} ms, ${tail}`;
 }

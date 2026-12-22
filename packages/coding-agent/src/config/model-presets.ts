@@ -1,17 +1,20 @@
 /**
- * Model presets: named sets of role assignments (`modelRoles`) and a
- * `defaultThinkingLevel`, saved and switched to by name.
+ * Model presets: named snapshots of the routing configuration — `modelRoles`,
+ * `retry.fallbackChains`, `cycleOrder` and `defaultThinkingLevel` — saved whole
+ * ({@link ModelPresetV1}) and switched to by name.
  *
  * Presets persist to the global config (`modelPresets.<name>`); a project config
  * may also define presets, which are listed and applied but never copied into
  * the global file.
  *
  * A session is on a preset by name, recorded in its session file
- * (`SessionModelPreset`): the preset's roles, as it is defined now, override
- * `modelRoles` from config, so a preset edit reaches the session while a switch
- * in another session does not. A role or `defaultThinkingLevel` edit made while
- * on it (the model hub, `/settings`, `cfg://`) stays the session's own until
- * `/modelpreset save` writes it back. With `modelRoleStorage: session` every
+ * (`SessionModelPreset`): the preset's snapshot, as it is defined now, overrides
+ * config, so a preset edit reaches the session while a switch in another session
+ * does not. The snapshot is complete: a role it leaves out is unset, and its
+ * fallback chains and cycle order replace config's. A role or `defaultThinkingLevel`
+ * edit made while on it (the model hub, `/settings`, `cfg://`) stays the session's
+ * own until `/modelpreset save` writes it back; a fallback chain or cycle order edit
+ * stays the session's runtime override. With `modelRoleStorage: session` every
  * model hub role edit is the session's own this way, over config roles when it
  * is on no preset. `modelPreset` in config names the preset new sessions start
  * on; only global and project storage update it on switch.
@@ -24,55 +27,94 @@ import { type ConfiguredThinkingLevel } from "../utils/render-utils";
 import type { ModelRoleLookup } from "../modes/view-model/overlays/model-browser";
 import { errorMessage, isRecord, sanitizeText } from "@oh-my-pi/pi-utils";
 import type { AgentSession } from "../session/agent-session";
-import { cfgDefaultThinkingLevel } from "../session/settings";
+import { cfgDefaultThinkingLevel, cfgRetryFallbackChains } from "../session/settings";
 import { pickDefaultAvailableModel, resolveModelRoleValue, scopeAllowList } from "./model-resolver";
 import {
+	cfgCycleOrder,
 	cfgModelPreset,
 	cfgModelPresets,
 	cfgModelRoles,
 	cfgModelRoleStorage,
+	type DefaultThinkingLevel,
 	hasSessionModelPresetEdits,
-	type ModelPreset,
+	type ModelPresetV1,
 	type SessionModelPreset,
 } from "./model-settings";
-import type { Settings, SettingProvenance } from "./settings";
+import { modelRoleValueFromUnknown, type Settings, type SettingProvenance } from "./settings";
 
-/** Preset names: a letter, then letters, digits, `-` or `_` (the model hub's role-name rule). */
-const PRESET_NAME_PATTERN = /^[a-zA-Z][\w-]*$/;
+/** Preset names: a letter, then letters, digits, spaces, `-` or `_`. */
+const PRESET_NAME_PATTERN = /^[a-zA-Z][\w -]*$/;
 
 export function isValidModelPresetName(name: string): boolean {
 	return PRESET_NAME_PATTERN.test(name);
 }
 
-type PresetLookup = { kind: "found"; preset: ModelPreset } | { kind: "missing" } | { kind: "invalid"; reason: string };
+type PresetLookup =
+	| { kind: "found"; preset: ModelPresetV1 }
+	| { kind: "missing" }
+	| { kind: "invalid"; reason: string };
 
-/** Validate one raw `modelPresets` entry; hand-edited config can hold anything. */
-function parseModelPreset(raw: unknown): ModelPreset | string {
-	if (!isRecord(raw)) return "it is not a mapping";
-	const roles = raw.modelRoles;
-	if (!isRecord(roles)) return "`modelRoles` is missing or not a mapping";
-	const modelRoles: Record<string, string | null> = {};
-	for (const role of Object.keys(roles)) {
-		const value = roles[role];
-		// `null` unsets the role for sessions on the preset, even where config assigns it.
-		if (value !== null && (typeof value !== "string" || value.trim() === "")) {
-			return `role \`${role}\` is not a model selector`;
-		}
-		modelRoles[role] = value;
-	}
-	const level = raw.defaultThinkingLevel;
-	if (level === undefined) return { modelRoles };
-	const thinking = typeof level === "string" ? parseConfiguredThinkingLevel(level) : undefined;
-	if (thinking === undefined || !isDefaultThinkingLevel(thinking)) {
-		return "`defaultThinkingLevel` is not a thinking level";
-	}
-	return { modelRoles, defaultThinkingLevel: thinking };
+/**
+ * Strictly parse `value` as a preset's default thinking level: a concrete thinking effort or the
+ * `auto` sentinel. `inherit` and `off` are valid session selectors but not members of the
+ * `defaultThinkingLevel` enum, so they are rejected alongside garbage.
+ */
+function parsePresetThinkingLevel(value: unknown): DefaultThinkingLevel | undefined {
+	if (typeof value !== "string") return undefined;
+	const parsed = parseConfiguredThinkingLevel(value);
+	if (parsed === undefined) return undefined;
+	if (parsed === AUTO_THINKING) return parsed;
+	return THINKING_EFFORTS.find(effort => effort === parsed);
 }
 
-function isDefaultThinkingLevel(
-	level: ConfiguredThinkingLevel,
-): level is NonNullable<ModelPreset["defaultThinkingLevel"]> {
-	return level === AUTO_THINKING || THINKING_EFFORTS.some(effort => effort === level);
+/**
+ * Strictly parse arbitrary stored JSON into a {@link ModelPresetV1}.
+ *
+ * Malformed input is REJECTED rather than coerced into an (empty but applicable) preset: a bad
+ * preset must never wipe the user's routing configuration. `version` must be exactly `1`;
+ * `roles`, `fallbackChains`, `cycleOrder` and `defaultThinkingLevel` are all required and must be
+ * well-typed. Role values may be a string or a string array (normalized via
+ * {@link modelRoleValueFromUnknown}).
+ */
+export function parseModelPreset(raw: unknown): { ok: true; preset: ModelPresetV1 } | { ok: false; error: string } {
+	if (!isRecord(raw)) return { ok: false, error: "Preset is not an object." };
+	if (raw.version !== 1) {
+		return { ok: false, error: `Unsupported preset version ${JSON.stringify(raw.version)}; expected 1.` };
+	}
+	if (!isRecord(raw.roles)) return { ok: false, error: `Preset "roles" must be a role → selector record.` };
+	const roles: Record<string, string> = {};
+	for (const [role, value] of Object.entries(raw.roles)) {
+		const normalized = modelRoleValueFromUnknown(value);
+		if (normalized === undefined || normalized.length === 0) {
+			return { ok: false, error: `Preset role "${role}" must be a model selector string (or string array).` };
+		}
+		roles[role] = normalized;
+	}
+	if (!isRecord(raw.fallbackChains)) {
+		return { ok: false, error: `Preset "fallbackChains" must be a record of selector arrays.` };
+	}
+	const fallbackChains: Record<string, string[]> = {};
+	for (const [key, value] of Object.entries(raw.fallbackChains)) {
+		if (!Array.isArray(value) || !value.every((entry): entry is string => typeof entry === "string")) {
+			return { ok: false, error: `Preset fallback chain "${key}" must be an array of selector strings.` };
+		}
+		fallbackChains[key] = [...value];
+	}
+	const rawCycleOrder = raw.cycleOrder;
+	if (!Array.isArray(rawCycleOrder) || !rawCycleOrder.every((entry): entry is string => typeof entry === "string")) {
+		return { ok: false, error: `Preset "cycleOrder" must be an array of role ids.` };
+	}
+	const defaultThinkingLevel = parsePresetThinkingLevel(raw.defaultThinkingLevel);
+	if (defaultThinkingLevel === undefined) {
+		return {
+			ok: false,
+			error: `Preset "defaultThinkingLevel" ${JSON.stringify(raw.defaultThinkingLevel)} is not a thinking effort or "auto".`,
+		};
+	}
+	return {
+		ok: true,
+		preset: { version: 1, roles, fallbackChains, cycleOrder: [...rawCycleOrder], defaultThinkingLevel },
+	};
 }
 
 /** Look a preset up whole from the highest layer owning its name — same-name entries never merge. */
@@ -80,7 +122,7 @@ export function getModelPreset(settings: Settings, name: string): PresetLookup {
 	const owned = settings.getOwnedModelPreset(name);
 	if (!owned) return { kind: "missing" };
 	const parsed = parseModelPreset(owned.entry);
-	return typeof parsed === "string" ? { kind: "invalid", reason: parsed } : { kind: "found", preset: parsed };
+	return parsed.ok ? { kind: "found", preset: parsed.preset } : { kind: "invalid", reason: parsed.error };
 }
 
 /** The preset a new session starts on: `modelPreset` from config, while that preset still exists. */
@@ -123,10 +165,11 @@ export function sessionModelPresetInEffect(settings: Settings): SessionModelPres
 export function sessionModelPresetThinkingLevel(settings: Settings): ConfiguredThinkingLevel | undefined {
 	const current = settings.sessionModelPreset;
 	if (!current) return undefined;
-	if (current.defaultThinkingLevel === undefined) {
-		if (current.preset === undefined) return undefined;
-		const lookup = getModelPreset(settings, current.preset);
-		if (lookup.kind !== "found" || lookup.preset.defaultThinkingLevel === undefined) return undefined;
+	if (
+		current.defaultThinkingLevel === undefined &&
+		(current.preset === undefined || getModelPreset(settings, current.preset).kind !== "found")
+	) {
+		return undefined;
 	}
 	return parseConfiguredThinkingLevel(cfgDefaultThinkingLevel.get(settings));
 }
@@ -182,15 +225,16 @@ export function findActiveModelPreset(settings: Settings): string | undefined {
 
 /**
  * Save `name` in the global config, overwriting a preset of the same name. A session on a preset
- * saves that preset's roles under its own role edits (an unset role as `null`) and the preset's
- * `defaultThinkingLevel`; a session on none saves its effective roles and `defaultThinkingLevel`.
- * Only this entry is written, so presets defined by a project config are never copied globally.
+ * saves that preset's roles under its own role edits (an unset role is dropped) and its
+ * `defaultThinkingLevel`, with the fallback chains and cycle order the session now has; a session
+ * on none saves its effective routing. Only this entry is written, so presets defined by a
+ * project config are never copied globally.
  *
  * @throws Error when `name` is not a valid preset name.
  */
-export function saveModelPreset(settings: Settings, name: string): ModelPreset {
+export function saveModelPreset(settings: Settings, name: string): ModelPresetV1 {
 	if (!isValidModelPresetName(name)) {
-		throw new Error(`Invalid preset name "${name}": use a letter, then letters, digits, - or _`);
+		throw new Error(`Invalid preset name "${name}": use a letter, then letters, digits, space, - or _`);
 	}
 	const preset = sessionModelPresetToSave(settings);
 	cfgModelPresets.setEntry(settings, name, preset);
@@ -215,25 +259,55 @@ export function saveSessionModelPreset(
 	return outcome;
 }
 
-function sessionModelPresetToSave(settings: Settings): ModelPreset {
-	const current = sessionModelPresetInEffect(settings);
-	if (current?.preset === undefined) {
-		// The effective roles; a role the session cleared stays `null`, so the preset unsets it over config too.
-		const modelRoles: Record<string, string | null> = {};
-		for (const [role, selector] of Object.entries(settings.getModelRoles())) {
-			if (selector) modelRoles[role] = selector;
-		}
-		for (const [role, value] of Object.entries(current?.roles ?? {})) {
-			if (value === null) modelRoles[role] = null;
-		}
-		return { modelRoles, defaultThinkingLevel: cfgDefaultThinkingLevel.get(settings) };
+/** Capture the current EFFECTIVE routing configuration as a {@link ModelPresetV1}. */
+export function captureModelPreset(settings: Settings): ModelPresetV1 {
+	const fallbackChains: Record<string, string[]> = {};
+	for (const [key, chain] of Object.entries(cfgRetryFallbackChains.get(settings))) {
+		if (Array.isArray(chain))
+			fallbackChains[key] = chain.filter((entry): entry is string => typeof entry === "string");
 	}
+	const roles: Record<string, string> = {};
+	for (const [role, value] of Object.entries(settings.getModelRoles())) {
+		if (value) roles[role] = value;
+	}
+	return {
+		version: 1,
+		roles,
+		fallbackChains,
+		cycleOrder: [...cfgCycleOrder.get(settings)],
+		defaultThinkingLevel: cfgDefaultThinkingLevel.get(settings),
+	};
+}
 
+function sessionModelPresetToSave(settings: Settings): ModelPresetV1 {
+	const effective = captureModelPreset(settings);
+	const current = sessionModelPresetInEffect(settings);
+	if (current?.preset === undefined) return effective;
 	const lookup = getModelPreset(settings, current.preset);
-	const base = lookup.kind === "found" ? lookup.preset : undefined;
-	const modelRoles = { ...base?.modelRoles, ...current.roles };
-	const defaultThinkingLevel = current.defaultThinkingLevel ?? base?.defaultThinkingLevel;
-	return defaultThinkingLevel === undefined ? { modelRoles } : { modelRoles, defaultThinkingLevel };
+	if (lookup.kind !== "found") return effective;
+	// Roles and thinking level are the preset's under the session's own edits, so a launch flag
+	// (`--smol`) or `--config` overlay never lands in a saved preset.
+	const roles: Record<string, string> = { ...lookup.preset.roles };
+	for (const [role, value] of Object.entries(current.roles ?? {})) {
+		if (value === null) delete roles[role];
+		else roles[role] = value;
+	}
+	return {
+		...effective,
+		roles,
+		defaultThinkingLevel: current.defaultThinkingLevel ?? lookup.preset.defaultThinkingLevel,
+	};
+}
+
+/** One-line row summary of a saved preset: its default selector, its role count, or why it is malformed. */
+export function describeModelPreset(settings: Settings, name: string): string {
+	const lookup = getModelPreset(settings, name);
+	if (lookup.kind === "missing") return "missing";
+	if (lookup.kind === "invalid") return `malformed: ${lookup.reason}`;
+	const { roles } = lookup.preset;
+	if (typeof roles.default === "string") return `default → ${roles.default}`;
+	const count = Object.keys(roles).length;
+	return `${count} role${count === 1 ? "" : "s"}`;
 }
 
 export type ModelPresetDeleteResult = "deleted" | "missing" | "project";
@@ -413,7 +487,10 @@ async function applyModelPresetLocked(
 	const live = resolvePresetDefault(session, candidates, settings, preview);
 	if (typeof live === "string") return { kind: "unavailable", reason: live };
 
+	// A switch drops the session's own routing edits: roles, chains and cycle order go back to the preset's.
 	cfgModelRoles.clearOverride(settings);
+	cfgRetryFallbackChains.clearOverride(settings);
+	cfgCycleOrder.clearOverride(settings);
 	session.setModelPreset(target);
 	if (cfgModelRoleStorage.get(settings) !== "session") {
 		if (name === undefined) cfgModelPreset.unset(settings);

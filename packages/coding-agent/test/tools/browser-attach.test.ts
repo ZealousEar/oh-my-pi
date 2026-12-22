@@ -58,6 +58,7 @@ import {
 	TimeoutError,
 } from "puppeteer-core";
 import { rejectionOf } from "../helpers/rejection";
+import { grantBrowserFixtureScope } from "./browser-scope";
 import { chromiumAvailable } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
@@ -77,7 +78,9 @@ const TITLE = "return await tab.title();";
 const FRAME_RACE = "Requesting main frame too early!";
 
 function makeSession(): ToolSession {
-	return {
+	// Fixture scope: these suites assert target selection and handle release;
+	// raw runs and adopted-tab navigation need the exact grant to reach the page.
+	return grantBrowserFixtureScope({
 		cwd: process.cwd(),
 		hasUI: false,
 		getSessionFile: () => null,
@@ -88,7 +91,7 @@ function makeSession(): ToolSession {
 			"browser.enabled": true,
 			"browser.headless": true,
 		}),
-	};
+	});
 }
 
 /** The browser prelude on a fresh session; disposing it closes (and kills, where omp owns it) every tab it opened. */
@@ -1019,6 +1022,9 @@ try {
 					acquireTab(tabName, attached, {
 						// The page the interception is on: an open without a target would make its own.
 						target: privateTargetId(targetPage.target()),
+						// The open navigates the tab, which the automation gate treats as a
+						// mutation: grant the loopback target so the test reaches interception.
+						session: grantBrowserFixtureScope(makeSession(), ["http://127.0.0.1:9"]),
 						// Loopback keeps a hypothetical interception miss local and loud (refused, count 0).
 						url: "http://127.0.0.1:9/aborted-by-interception",
 						waitUntil: "domcontentloaded",

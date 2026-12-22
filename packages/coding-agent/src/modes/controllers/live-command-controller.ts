@@ -24,6 +24,7 @@ import { LIVE_MODEL } from "../../live/protocol";
 import { remoteAudioEndpoints } from "../../live/remote-audio";
 import {
 	type HostAudioDevices,
+	type HostDeviceChoice,
 	type LiveDeviceKind,
 	type LiveRoute,
 	liveDevicePickerItems,
@@ -48,6 +49,19 @@ function routeDevices(route: LiveRoute, host: HostAudioDevices): LiveCallDevices
 	const name = (devices: HostAudioDevices["inputs"], id: string | undefined): string =>
 		(devices.find(device => device.id === id) ?? devices.find(device => device.isDefault))?.name ?? "System default";
 	return { input: name(host.inputs, route.inputDevice), output: name(host.outputs, route.outputDevice) };
+}
+
+/** Says which saved devices `route` replaced with the system default because they are not connected. */
+function missingDeviceNotice(route: LiveRoute, choice: HostDeviceChoice, inUse: LiveCallDevices): string | undefined {
+	if (route.kind === "remote") return undefined;
+	const notices: string[] = [];
+	if (choice.inputDevice && !route.inputDevice) {
+		notices.push(`Saved microphone not connected; using ${inUse.input}`);
+	}
+	if (choice.outputDevice && !route.outputDevice) {
+		notices.push(`Saved speaker not connected; using ${inUse.output}`);
+	}
+	return notices.length > 0 ? notices.join(". ") : undefined;
 }
 
 /** Runs an extension's live observer; its failures are logged, never turned into a session failure. */
@@ -203,7 +217,10 @@ export class LiveCommandController {
 				},
 				onRoute: route => {
 					if (this.#visualizer !== visualizer) return;
-					visualizer.setDevices(routeDevices(route, listHostAudioDevices()));
+					const devices = routeDevices(route, listHostAudioDevices());
+					visualizer.setDevices(devices);
+					const notice = missingDeviceNotice(route, liveHostDeviceChoice(this.#ctx.settings), devices);
+					if (notice) this.#ctx.showStatus(notice);
 				},
 				onVoiceModel: model => {
 					if (this.#visualizer !== visualizer) return;
