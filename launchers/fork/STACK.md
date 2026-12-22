@@ -2,13 +2,15 @@
 
 Final tree == 33ed76aea5. Built file-level from the squashed port; settings.ts/docs/settings.md split in two steps (core = pre-presets 925ffc71f6 version, presets = final). Other shared files (main.ts, settings modules, rpc wire, judgment) live wholesale in the core commit. Intermediate commits NOT type-checked.
 
-## Before the fork goes public (owner decision 2026-12-21)
-gitleaks passes since 2026-12-22 (`bin/code-sweep`). The preview of `fork/stack-19.8.9` @ 3385ad3d31 is still blocked:
-- The gate reads every commit, so removing the old changelog text at the tip (3385ad3d31) is not enough: b96024ec7c
-  (`packages/coding-agent/CHANGELOG.md`) and 0989f273c4 (`packages/tui/CHANGELOG.md`) still add upstream example paths.
-- The gate does not catch it, but 531f7b4ddb and 77ef3980c5 (`AGENTS.md`) describe private backups, and bd8d972d78
-  (`docs/investigations/2026-09-token-economics`) holds the owner's own usage data. Keep these out of a public push.
-All of these need the owner's decision on a separate cleaned publication branch; leave the released stack as it is.
+## Publishing to the public fork (owner decision 2026-12-22)
+Never push `fork/stack-<ver>`: its history holds the owner's usage data (bd8d972d78), internal release notes in
+`AGENTS.md` (531f7b4ddb, 77ef3980c5) and old changelog text the gate blocks (b96024ec7c, 0989f273c4).
+Publish `ompd/<ver>` instead: one commit on the upstream tag with the stack's tree, minus
+`docs/investigations/2026-09-token-economics` and with upstream's `AGENTS.md`. First one: `ompd/19.8.9` (e16bd47805).
+`main` on the public fork is that same commit; moving it needs a force push, so ask the owner each time.
+Next sync: in the follow-up commit, delete the usage-data folder from the stack and add its path to `.gitignore`.
+The owner's copy is in `~/Code/ompd-usage-research`; the refs removed from GitHub are in
+`refs/archive/public-2026-12-22/` in the checkout.
 
 ## 1024dcb0fa feat(core): fork settings modules, judgment engine and shared plumbing
 Per-feature settings modules (exec/extensibility/tools/task/browser/context settings)

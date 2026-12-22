@@ -69,7 +69,8 @@ inside `~/Code/omp-fork` or `~/.omp/profile-layer`.
    - Push to GitHub only when the owner asks for it in this conversation, through
      `~/.omp/profile-layer/bin/code-sweep push --repo <checkout> --remote <remote> <branch>`. Public (`fork`,
      layer `origin`): run `--dry-run`, show the complete PUBLIC PUSH PREVIEW, get a separate confirmation for
-     that repo and branch, then rerun with `--allow-public --yes`. Private (`backup`): `--yes` on request.
+     that repo and branch, then rerun with `--allow-public --yes`. On `fork`, publish a clean `ompd/<ver>`
+     branch, never `fork/stack-<ver>` (see "Publishing to the public fork" in `STACK.md`). Private (`backup`): `--yes` on request.
      A blocked ref → stop and report the gate's reason. After each authorized push, rerun the checks above for
      that remote.
 9. **Report.** Versions per channel (`omp`, `ompd`, `ompdev`), rN + sha256, conflict table, dropped

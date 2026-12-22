@@ -64,7 +64,8 @@ PUBLIC_BLOCK_FILES = [
     "*.parquet", "*.pkl", "*.pickle", "*.npz", "*.pt", "*.ckpt", "*.log", "*.bak", "*.p8", "*.jks",
     "*.keystore", "*.kdbx", "id_dsa*", "*.ovpn",
 ]
-PUBLIC_BLOCK_DIRS = {".cursor", ".claude", ".obsidian", ".omp"}
+PUBLIC_BLOCK_DIRS = {".cursor", ".claude", ".obsidian", ".omp",
+                     "2026-09-token-economics", "ompd-usage-research"}  # owner's usage data, kept in ~/Code/ompd-usage-research
 PUBLIC_SCRATCH_BRANCHES = ["wt/*", "rescue/*", "wip/*", "worktree-*"]
 EMPTY_CURSOR = re.compile(r"cursor: empty commit", re.I)
 # Built from pieces so this file does not trip its own scan.

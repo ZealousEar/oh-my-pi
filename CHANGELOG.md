@@ -4,6 +4,10 @@ Dated configuration decisions for the fork channels (`ompd` = profile daily-fork
 
 `~/.omp/profiles/<profile>/agent/config.yml` is not in git: `launchers/install.sh` seeds it from `launchers/profile-seed/config.yml` only when it is missing. Entries therefore record its values. `fork-release` and `install.sh` never rewrite a profile `config.yml`, `models.yml` or `config/fork-overlay.yml`. The `launchers/fork/must-keep.json` probes make `fork-check` and `fork-release` fail when a new ompd stops honouring a setting listed there.
 
+## 2026-12-22: usage data stays off public GitHub
+
+Owner decision (2026-12-22): the public gate in `bin/code-sweep` blocks the folders `2026-09-token-economics/` and `ompd-usage-research/`. The public fork gets a clean `ompd/<ver>` branch instead of `fork/stack-<ver>` (`launchers/fork/STACK.md`).
+
 ## 2026-12-22: gitleaks skips what upstream already published
 
 Owner decision (2026-12-22, first noted 2026-12-21): in `bin/code-sweep`, commits contained in release tags live on the public parent repo of a GitHub fork now skip gitleaks as well as the public-only checks. Its 6 hits on v19.8.7 were all in upstream's released commits and blocked every fork push. The fork's own commits are always scanned, the 50 MB limit and secret-looking paths still cover the whole range, and private pushes are scanned in full. `agent/rules/github.md` says the same. This replaces the gitleaks part of the 2026-12-21 entry below.
