@@ -1,13 +1,15 @@
-# ompd fork stack (fork/stack-19.8.10 on v19.8.10)
+# ompd fork stack (fork/stack-19.8.10-slim on v19.8.10)
 
 Section titles name the commit subject; the hashes are from older stacks and change on every sync, so find a
 commit with `git log --grep`.
 
-## Removed on 2026-12-22 (commit "refactor(fork): remove six unused fork features")
+## Removed on 2026-12-22 (six features)
 Semantic bash output pruning, bounded `find`, `recommend_skills`, the Herdr pane backend for built-in subagents,
-browser goal mode and desktop goal mode. Do not port them again. Their old commits are still in the stack, so a
-sync can conflict inside them: any resolution that applies is fine, because the removal commit deletes the code.
-Pre-removal tip: da36bfef9e.
+browser goal mode and desktop goal mode. Do not port them again.
+The same day the owner approved folding them out of the history: 55 commits became 49 with an identical tree.
+`fork/stack-19.8.10` (12ac84ce86, the source of r49) keeps the history from before the fold; da36bfef9e is the
+tip before the removal. Files the removal had edited now get their final content in the first commit that touches
+them, so a commit in the middle of the stack may not build on its own. The tip does.
 
 ## Publishing to the public fork (owner decision 2026-12-22)
 Never push `fork/stack-<ver>`: its history holds the owner's usage data (bd8d972d78), internal release notes in
