@@ -9,8 +9,8 @@
 # disabled so an API key inherited from the shell environment (e.g. FIREWORKS_API_KEY from
 # ~/.zshenv) can never become the silently selected default. With no login yet, no model
 # resolves and the TUI shows the pending-login state instead of a paid fallback.
-# Generated from ~/Code/omp-fork/packages/catalog/src/models.json: 92 catalog providers
-# - 10 allowed (abliteration, anthropic, elevenlabs, local, openai-codex, opencode-go, openrouter, refuseless, typesafe, web) + 3 keyless local discoverables = 85 denied ids.
+# Generated from ~/Code/omp-fork/packages/catalog/src/models.json: 93 catalog providers
+# - 10 allowed (abliteration, anthropic, elevenlabs, local, openai-codex, opencode-go, openrouter, refuseless, typesafe, web) + 3 keyless local discoverables = 86 denied ids.
 disabledProviders:
   - aiand
   - aimlapi
@@ -36,6 +36,7 @@ disabledProviders:
   - devin
   - firepass
   - fireworks
+  - fireworks-nexus
   - github-copilot
   - gitlab-duo
   - gitlab-duo-agent
