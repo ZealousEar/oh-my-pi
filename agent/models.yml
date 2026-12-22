@@ -7,6 +7,10 @@
 providers:
   openrouter:
     modelOverrides:
+      openai/gpt-6-astra-pro: { thinking: { mode: effort, efforts: [low, medium, high], defaultLevel: medium, requiresEffort: true } }
+      "openai/gpt-6-astra-pro:batch": { thinking: { mode: effort, efforts: [low, medium, high], defaultLevel: medium, requiresEffort: true } }
+      openai/gpt-6.2-astra-pro: { thinking: { mode: effort, efforts: [low, medium, high], defaultLevel: medium, requiresEffort: true } }
+      "openai/gpt-6.2-astra-pro:batch": { thinking: { mode: effort, efforts: [low, medium, high], defaultLevel: medium, requiresEffort: true } }
       moonshotai/kimi-k3:
         compat:
           extraBody:
@@ -191,9 +195,14 @@ providers:
       claude-fable-5-2: { thinking: { mode: anthropic-adaptive, efforts: [low, medium, high], supportsDisplay: true } }
       claude-fable-5-1: { thinking: { mode: anthropic-adaptive, efforts: [low, medium, high], supportsDisplay: true } }
       claude-fable-5: { thinking: { mode: anthropic-adaptive, efforts: [low, medium, high], supportsDisplay: true } }
+      claude-opus-5-6: { thinking: { mode: anthropic-adaptive, efforts: [low, medium, high, xhigh], defaultLevel: medium, requiresEffort: true, prefixBinding: true, supportsDisplay: true } }
       claude-opus-5-5: { thinking: { mode: anthropic-adaptive, efforts: [low, medium, high, xhigh], supportsDisplay: true } }
       claude-opus-5: { thinking: { mode: anthropic-adaptive, efforts: [low, medium, high, xhigh], supportsDisplay: true } }
+      claude-opus-4-8: { thinking: { mode: anthropic-adaptive, efforts: [low, medium, high, xhigh], supportsDisplay: true } }
+      claude-opus-4-7: { thinking: { mode: anthropic-adaptive, efforts: [low, medium, high, xhigh], supportsDisplay: true } }
+      claude-opus-4-6: { thinking: { mode: anthropic-adaptive, efforts: [low, medium, high] } }
   openai-codex:
     modelOverrides:
+      gpt-6.3-astra: { thinking: { mode: effort, efforts: [low, medium, high], prefixBinding: true } }
       gpt-6.2-astra: { thinking: { mode: effort, efforts: [low, medium, high] } }
       gpt-6-astra: { thinking: { mode: effort, efforts: [low, medium, high] } }

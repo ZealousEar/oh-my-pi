@@ -45,12 +45,20 @@
             "claude-fable-5 .* low,medium,high ",
             "claude-opus-5-5 .* low,medium,high,xhigh ",
             "claude-opus-5 .* low,medium,high,xhigh "
-          ]
+          ],
+          "mustNotMatch": ["claude-opus-\\S+ .*,(max|persistent)\\b", "claude-fable-\\S+ .*,(xhigh|max|persistent)\\b"]
         },
         {
           "label": "models openai-codex: Astra tops out at high",
           "args": ["models", "openai-codex"],
-          "mustMatch": ["gpt-6\\.2-astra .* low,medium,high ", "gpt-6-astra .* low,medium,high "]
+          "mustMatch": ["gpt-6\\.2-astra .* low,medium,high ", "gpt-6-astra .* low,medium,high "],
+          "mustNotMatch": ["astra\\S* .*,(xhigh|max|persistent)\\b"]
+        },
+        {
+          "label": "models openrouter: no Astra above high, no Opus at max",
+          "args": ["models", "openrouter"],
+          "mustMatch": ["astra"],
+          "mustNotMatch": ["astra\\S* .*,(xhigh|max|persistent)\\b", "claude-opus-\\S+ .*,(max|persistent)\\b", "claude-fable-\\S+ .*,(xhigh|max|persistent)\\b"]
         }
       ]
     },
